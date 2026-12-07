@@ -1,0 +1,25 @@
+:root {
+  --bg: #050505;
+  --bg-elevated: #0a0a0b;
+  --surface: #111111;
+  --surface-raised: #161616;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --cream: #faf0e0;
+  --bronze: #d9ae80;
+  --bronze-dim: #b4895d;
+  --ink: #faf0e0;
+  --ink-muted: rgba(250, 240, 224, 0.72);
+  --ink-dim: rgba(250, 240, 224, 0.48);
+  --ok: #34d399;
+
+  --font-display: 'Aspekta', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-serif: 'Newsreader', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --header-h: 64px;
+}

@@ -1,0 +1,322 @@
+import {
+  Camera,
+  Color,
+  DoubleSide,
+  Group,
+  LinearFilter,
+  Matrix4,
+  Mesh,
+  MeshBasicNodeMaterial,
+  PlaneGeometry,
+  Texture,
+  Vector2,
+  Vector3,
+} from 'three/webgpu';
+import {
+  clamp,
+  color,
+  float,
+  length,
+  max,
+  min,
+  mix,
+  mx_fractal_noise_float,
+  mx_noise_float,
+  positionLocal,
+  positionWorld,
+  sin,
+  smoothstep,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
+import { configureFontTexture, createRichText, defineFamily, loadFont } from 'lettra/three';
+import type { RichSpan, RichTextHandle } from 'lettra/three';
+import { BINGEIT_LAKE_NOTE, NoteBlock, SHEET_PLACE, WATER_Z } from './config';
+import type { PondWater } from './water';
+
+export interface SheetHandle {
+  root: Group;
+  ready: Promise<void>;
+  blocks: NoteBlock[];
+  setBlocks(next: NoteBlock[]): void;
+  setEditing(editing: boolean): void;
+  isEditing(): boolean;
+  update(time: number, dt: number, reducedMotion: boolean): void;
+  headOnScreen(camera: Camera, width: number, height: number): { x: number; y: number } | undefined;
+  dispose(): void;
+}
+
+const SHEET_W = SHEET_PLACE.width;
+const SHEET_H = SHEET_PLACE.height;
+const INK_COLOR = '#3c2a1a';
+
+const CORNER_LEAVES = [
+  { x: -1.65, y: 2.35, angle: 2.45, scale: 1.25, cell: new Vector2(0, 1) },
+  { x: 1.75, y: -0.95, angle: -1.3, scale: 1.05, cell: new Vector2(2, 1) },
+  { x: 0.35, y: -2.85, angle: 2.6, scale: 1.1, cell: new Vector2(1, 0) },
+];
+
+async function loadMsdfTexture(url: string): Promise<Texture> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch font atlas ${url}`);
+  const blob = await res.blob();
+  const bitmap = await createImageBitmap(blob, {
+    premultiplyAlpha: 'none',
+    colorSpaceConversion: 'none',
+  });
+  const tex = new Texture(bitmap);
+  tex.needsUpdate = true;
+  return configureFontTexture(tex);
+}
+
+export function createLakeSheet(
+  paperTex: Texture,
+  leafAtlas: Texture,
+  water: PondWater,
+  baseFont: { font: any; map: Texture },
+): SheetHandle {
+  const root = new Group();
+  root.name = 'sheet on lake';
+  root.position.set(SHEET_PLACE.x, SHEET_PLACE.y, SHEET_PLACE.z);
+  root.rotation.z = SHEET_PLACE.yaw;
+
+  const timeU = uniform(0);
+  const editingU = uniform(0);
+  const toLakeU = uniform(new Matrix4());
+
+  // Paper geometry with enough subdivisions for natural wind ripple, cupped curl & water buoyancy
+  const paperGeo = new PlaneGeometry(SHEET_W, SHEET_H, 48, 64);
+
+  const halfW = SHEET_W / 2;
+  const halfH = SHEET_H / 2;
+
+  const computePaperLift = (localXY: any) => {
+    const waveBob = sin(timeU.mul(1.8).add(localXY.x.mul(0.8)).add(localXY.y.mul(0.6))).mul(0.025);
+    const flap = sin(timeU.mul(2.58).add(localXY.x.mul(1.1)).sub(localXY.y.mul(0.8)))
+      .mul(0.032)
+      .mul(smoothstep(0, halfW, localXY.x.abs()));
+    const cup = localXY.x.div(halfW).pow(2).add(localXY.y.div(halfH).pow(2)).mul(0.075);
+    const cornerDist = length(vec2(localXY.x.sub(halfW), localXY.y.sub(halfH)));
+    const cornerCurl = smoothstep(1.2, 0, cornerDist).mul(0.16);
+    const windRelax = float(1).sub(editingU.mul(0.55));
+    return waveBob.add(flap).add(cup).add(cornerCurl).mul(windRelax);
+  };
+
+  const pXY = positionLocal.xy;
+  const edgeDistX = float(halfW).sub(pXY.x.abs());
+  const edgeDistY = float(halfH).sub(pXY.y.abs());
+  const minEdge = min(edgeDistX, edgeDistY);
+
+  // Ragged deckle paper edge via fractal noise
+  const edgeNoise = mx_fractal_noise_float(vec3(pXY.mul(3.4), 1.5)).mul(0.11);
+  const edgeMask = smoothstep(0.02, 0.085, minEdge.add(edgeNoise));
+
+  // Paper texture + warm cream grain + wet soak darkening around submerged border
+  const paperUv = uv();
+  const paperCol = texture(paperTex, paperUv).rgb;
+  const fiberNoise = mx_noise_float(vec3(pXY.mul(22), 3.1)).mul(0.035);
+  const soakBand = float(1).sub(smoothstep(0.05, 0.55, minEdge.add(edgeNoise.mul(1.4))));
+  const wetTint = mix(paperCol.mul(color('#fff7e6')).add(fiberNoise), color('#b89b72'), soakBand.mul(0.45));
+
+  // Subtle water caustics dappling onto the soaked paper edge
+  const world2D = toLakeU.mul(vec3(pXY, 1)).xy;
+  const edgeCaustics = water.caustics(world2D).mul(soakBand).mul(0.18);
+
+  const paperMat = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    transparent: true,
+    depthWrite: false,
+  });
+  paperMat.positionNode = positionLocal.add(vec3(0, 0, computePaperLift(pXY)));
+  paperMat.colorNode = wetTint.add(edgeCaustics);
+  paperMat.opacityNode = edgeMask;
+  paperMat.alphaTestNode = float(0.1);
+
+  const paperMesh = new Mesh(paperGeo, paperMat);
+  paperMesh.name = 'floating paper sheet';
+  paperMesh.renderOrder = 1.5;
+  root.add(paperMesh);
+
+  // Soft wet shadow + foam ring around the paper on the water surface
+  const shadowGeo = new PlaneGeometry(SHEET_W + 0.9, SHEET_H + 0.9, 1, 1);
+  const shadowMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const shDistX = float(halfW + 0.1).sub(positionLocal.x.abs());
+  const shDistY = float(halfH + 0.1).sub(positionLocal.y.abs());
+  const shEdge = min(shDistX, shDistY);
+  const shAlpha = smoothstep(-0.35, 0.25, shEdge).mul(0.48);
+  shadowMat.colorNode = color('#091c14');
+  shadowMat.opacityNode = shAlpha;
+  const shadowMesh = new Mesh(shadowGeo, shadowMat);
+  shadowMesh.position.set(-0.1, -0.14, -0.025);
+  shadowMesh.renderOrder = 0.8;
+  root.add(shadowMesh);
+
+  // Resting leaves on the corner of the note
+  const leafCellU = uniform(new Vector2(0, 0)).onObjectUpdate(({ object }: any) => object?.userData?.cell ?? new Vector2(0, 0));
+  const leafSample = texture(leafAtlas, uv().add(leafCellU).div(vec2(3, 2)));
+  const leafMat = new MeshBasicNodeMaterial({ side: DoubleSide, transparent: true, depthWrite: false });
+  leafMat.colorNode = leafSample.rgb;
+  leafMat.opacityNode = leafSample.a;
+  leafMat.alphaTestNode = float(0.45);
+  const leafGeo = new PlaneGeometry(0.55, 0.48);
+
+  CORNER_LEAVES.forEach((l) => {
+    const lm = new Mesh(leafGeo, leafMat);
+    lm.userData = { cell: l.cell };
+    lm.position.set(l.x, l.y, 0.085);
+    lm.rotation.z = l.angle;
+    lm.scale.setScalar(l.scale);
+    lm.renderOrder = 3.2;
+    root.add(lm);
+  });
+
+  // Load multi-weight serif family for Lettra rich text on the floating note
+  const family = defineFamily({
+    loaders: {
+      font: (url) => (url === '/fonts/roboto-serif-400.json' ? Promise.resolve(baseFont.font) : loadFont(url)),
+      texture: (url) => (url === '/fonts/roboto-serif-400.webp' ? Promise.resolve(baseFont.map) : loadMsdfTexture(url)),
+    },
+    src: [
+      { json: '/fonts/roboto-serif-400.json', atlas: '/fonts/roboto-serif-400.webp', weight: 400 },
+      { json: '/fonts/roboto-serif-500.json', atlas: '/fonts/roboto-serif-500.webp', weight: 500 },
+      { json: '/fonts/roboto-serif-italic-400.json', atlas: '/fonts/roboto-serif-italic-400.webp', weight: 400, style: 'italic' },
+      { json: '/fonts/roboto-serif-text-italic-500.json', atlas: '/fonts/roboto-serif-text-italic-500.webp', weight: 500, style: 'italic' },
+    ],
+  });
+
+  const textContainer = new Group();
+  textContainer.name = 'sheet rich text';
+  const marginX = 0.62;
+  const marginY = 0.68;
+  textContainer.position.set(-halfW + marginX, halfH - marginY, 0.035);
+  root.add(textContainer);
+
+  const textWidth = SHEET_W - marginX * 2;
+  let currentBlocks: NoteBlock[] = structuredClone(BINGEIT_LAKE_NOTE);
+  let richHandles: RichTextHandle[] = [];
+  let loaded = false;
+  let isEdit = false;
+
+  const textWorldToPaper = uniform(new Matrix4());
+
+  const layoutBlocks = () => {
+    richHandles.forEach((h) => {
+      textContainer.remove(h.group);
+      h.dispose();
+    });
+    richHandles = [];
+    if (!loaded) return;
+
+    let yCursor = 0;
+    currentBlocks.forEach((block, idx) => {
+      const isHeading = block.kind === 'heading';
+      const fontSizeScale = isHeading ? 0.42 / 64 : 0.215 / 64;
+      const lineH = isHeading ? 64 * 1.15 : 64 * 1.46;
+
+      const spans: RichSpan[] = block.spans.map((s) => ({
+        start: s.start,
+        end: s.end,
+        weight: s.weight ?? 400,
+        style: s.italic ? 'italic' : 'normal',
+      }));
+
+      const handle = createRichText({
+        family,
+        text: block.text,
+        spans,
+        variant: { weight: isHeading ? 500 : 400, style: 'normal' },
+        layout: {
+          maxWidth: textWidth / fontSizeScale,
+          lineHeight: lineH,
+          align: 'left',
+        },
+        geometry: {
+          scale: fontSizeScale,
+          anchor: 'baseline-left',
+        },
+        material: {
+          fill: isHeading ? '#2b1b0e' : INK_COLOR,
+          opacity: 0.94,
+        },
+      });
+
+      const baselineOffset = handle.layout.metrics.baseline * fontSizeScale;
+      handle.group.position.set(0, -yCursor - baselineOffset, 0);
+      handle.group.traverse((obj: any) => {
+        if (obj instanceof Mesh) {
+          obj.renderOrder = 2.4;
+          const m = obj.material as MeshBasicNodeMaterial;
+          // Lift ink glyphs right along the paper displacement surface and bypass depth test against waving triangles
+          const pInPaper = (textWorldToPaper.mul(vec4(positionLocal, 1)) as any).xy;
+          m.positionNode = positionLocal.add(vec3(0, 0, computePaperLift(pInPaper).add(0.014)));
+          m.depthTest = false;
+          m.depthWrite = false;
+          m.needsUpdate = true;
+        }
+      });
+
+      textContainer.add(handle.group);
+      richHandles.push(handle);
+
+      const blockHeight = handle.layout.metrics.lineCount * lineH * fontSizeScale;
+      yCursor += blockHeight + (isHeading ? 0.22 : idx < currentBlocks.length - 1 ? 0.2 : 0);
+    });
+  };
+
+  const ready = family.loadAll().then(() => {
+    loaded = true;
+    layoutBlocks();
+  });
+
+  const headWorld = new Vector3();
+
+  return {
+    root,
+    ready,
+    get blocks() {
+      return currentBlocks;
+    },
+    setBlocks(next: NoteBlock[]) {
+      currentBlocks = structuredClone(next);
+      layoutBlocks();
+    },
+    setEditing(ed: boolean) {
+      isEdit = ed;
+      editingU.value = ed ? 1 : 0;
+    },
+    isEditing() {
+      return isEdit;
+    },
+    update(time: number, _dt: number, reducedMotion: boolean) {
+      timeU.value = reducedMotion ? 0 : time;
+      root.updateMatrixWorld(true);
+      toLakeU.value.copy(root.matrixWorld);
+      textContainer.updateMatrixWorld(true);
+      textWorldToPaper.value.copy(root.matrixWorld).invert().multiply(textContainer.matrixWorld);
+    },
+    headOnScreen(camera: Camera, width: number, height: number) {
+      if (width <= 0 || height <= 0) return undefined;
+      root.updateMatrixWorld(true);
+      headWorld.set(0, halfH, 0.1).applyMatrix4(root.matrixWorld).project(camera);
+      if (headWorld.z > 1 || headWorld.z < -1) return undefined;
+      return {
+        x: ((headWorld.x + 1) * width) / 2,
+        y: ((1 - headWorld.y) * height) / 2,
+      };
+    },
+    dispose() {
+      richHandles.forEach((h) => h.dispose());
+      family.dispose();
+      paperGeo.dispose();
+      paperMat.dispose();
+      shadowGeo.dispose();
+      shadowMat.dispose();
+      leafGeo.dispose();
+      leafMat.dispose();
+    },
+  };
+}
