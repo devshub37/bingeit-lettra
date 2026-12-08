@@ -319,7 +319,7 @@ export function EndingSection({
                     onJump('rich-text');
                   }}
                 >
-                  About bingeIT (Floating Note)
+                  About bingeIT (Beach Note)
                 </a>
               </li>
               <li>

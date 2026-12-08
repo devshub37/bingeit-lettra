@@ -95,14 +95,15 @@ export function createLakeSheet(
   const halfH = SHEET_H / 2;
 
   const computePaperLift = (localXY: any) => {
-    const waveBob = sin(timeU.mul(1.8).add(localXY.x.mul(0.8)).add(localXY.y.mul(0.6))).mul(0.025);
-    const flap = sin(timeU.mul(2.58).add(localXY.x.mul(1.1)).sub(localXY.y.mul(0.8)))
-      .mul(0.032)
+    // Gentle paper settle & corner curl while resting on the sandy beach
+    const waveBob = sin(timeU.mul(1.4).add(localXY.x.mul(0.6)).add(localXY.y.mul(0.5))).mul(0.012);
+    const flap = sin(timeU.mul(2.1).add(localXY.x.mul(1.0)).sub(localXY.y.mul(0.7)))
+      .mul(0.018)
       .mul(smoothstep(0, halfW, localXY.x.abs()));
-    const cup = localXY.x.div(halfW).pow(2).add(localXY.y.div(halfH).pow(2)).mul(0.075);
+    const cup = localXY.x.div(halfW).pow(2).add(localXY.y.div(halfH).pow(2)).mul(0.085);
     const cornerDist = length(vec2(localXY.x.sub(halfW), localXY.y.sub(halfH)));
-    const cornerCurl = smoothstep(1.2, 0, cornerDist).mul(0.16);
-    const windRelax = float(1).sub(editingU.mul(0.55));
+    const cornerCurl = smoothstep(1.3, 0, cornerDist).mul(0.22);
+    const windRelax = float(1).sub(editingU.mul(0.6));
     return waveBob.add(flap).add(cup).add(cornerCurl).mul(windRelax);
   };
 
@@ -141,17 +142,17 @@ export function createLakeSheet(
   paperMesh.renderOrder = 1.5;
   root.add(paperMesh);
 
-  // Soft wet shadow + foam ring around the paper on the water surface
-  const shadowGeo = new PlaneGeometry(SHEET_W + 0.9, SHEET_H + 0.9, 1, 1);
+  // Soft directional contact shadow cast onto the warm beach sand beneath the paper
+  const shadowGeo = new PlaneGeometry(SHEET_W + 0.85, SHEET_H + 0.85, 1, 1);
   const shadowMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  const shDistX = float(halfW + 0.1).sub(positionLocal.x.abs());
-  const shDistY = float(halfH + 0.1).sub(positionLocal.y.abs());
+  const shDistX = float(halfW + 0.08).sub(positionLocal.x.abs());
+  const shDistY = float(halfH + 0.08).sub(positionLocal.y.abs());
   const shEdge = min(shDistX, shDistY);
-  const shAlpha = smoothstep(-0.35, 0.25, shEdge).mul(0.48);
-  shadowMat.colorNode = color('#091c14');
+  const shAlpha = smoothstep(-0.32, 0.22, shEdge).mul(0.42);
+  shadowMat.colorNode = color('#2e1b0b');
   shadowMat.opacityNode = shAlpha;
   const shadowMesh = new Mesh(shadowGeo, shadowMat);
-  shadowMesh.position.set(-0.1, -0.14, -0.025);
+  shadowMesh.position.set(-0.14, -0.18, -0.02);
   shadowMesh.renderOrder = 0.8;
   root.add(shadowMesh);
 

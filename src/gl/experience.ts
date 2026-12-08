@@ -105,8 +105,8 @@ export function createExperience(
   const pondScene = new Scene();
   pondScene.background = new Color('#052017');
 
-  const pondCamera = new PerspectiveCamera(35, Math.max(viewportW / viewportH, 0.25), 0.1, 120);
-  pondCamera.position.set(0, -1.6, 12.8);
+  const pondCamera = new PerspectiveCamera(42, Math.max(viewportW / viewportH, 0.25), 0.1, 120);
+  pondCamera.position.set(0, -2.0, 19.0);
   pondCamera.lookAt(0, 0.2, 0);
 
   const waterPlane = new Plane(new Vector3(0, 0, 1), -WATER_Z);
@@ -179,6 +179,7 @@ export function createExperience(
       );
 
       shore = createPondShore();
+      shore.scatterBeachProps(leafAtlas, flowerAtlas);
       water = await createPondWater(voronoiTex, noiseTex, {
         texture: shore.distanceTexture,
         origin: shore.origin,
@@ -232,18 +233,18 @@ export function createExperience(
 
   function updatePondCamera(j: number): void {
     const aspect = Math.max(viewportW / Math.max(viewportH, 1), 0.25);
-    const mobileScale = aspect < 0.85 ? 1 + (0.85 - aspect) * 0.65 : 1;
+    const mobileScale = aspect < 0.85 ? 1 + (0.85 - aspect) * 0.72 : 1;
 
-    // 1. Pond hero stop (j: 0 -> 0.72) — centered cleanly over underwater ink, koi & leaves
-    const pondPos = new Vector3(-0.65, -1.65, 13.6 * mobileScale);
-    const pondLook = new Vector3(-0.3, 0.2, 0);
+    // 1. Pond hero stop (j: 0 -> 0.72) — zoomed-out wide framing over pond, leaves, koi & underwater ink
+    const pondPos = new Vector3(-0.35, -2.05, 19.0 * mobileScale);
+    const pondLook = new Vector3(-0.2, 0.25, 0);
 
-    // 2. Note on the Lake stop (j: 1.15 -> 1.72) — frames entire paper + edit pill cleanly below header
-    const sheetZoom = aspect < 0.85 ? 16.4 : 13.0;
-    const sheetPos = new Vector3(SHEET_PLACE.x + 0.16, SHEET_PLACE.y - 0.85, sheetZoom);
-    const sheetLook = new Vector3(SHEET_PLACE.x, SHEET_PLACE.y + 0.18, SHEET_PLACE.z);
+    // 2. Note on the Beach stop (j: 1.15 -> 1.72) — zoomed-out shore view showing water lapping sand & full beach note
+    const sheetZoom = aspect < 0.85 ? 20.4 : 15.8;
+    const sheetPos = new Vector3(SHEET_PLACE.x - 1.55, SHEET_PLACE.y - 1.9, sheetZoom);
+    const sheetLook = new Vector3(SHEET_PLACE.x - 0.65, SHEET_PLACE.y + 0.08, SHEET_PLACE.z);
 
-    // Blend smoothly from pond -> lake sheet across [0.68 .. 1.24]
+    // Blend smoothly from pond -> beach sheet across [0.68 .. 1.24]
     const toSheetT = Math.min(Math.max((j - 0.68) / (1.24 - 0.68), 0), 1);
     const smoothSheet = toSheetT * toSheetT * (3 - 2 * toSheetT);
 
@@ -254,6 +255,10 @@ export function createExperience(
     _camFrom.lerpVectors(pondPos, sheetPos, smoothSheet);
     _lookFrom.lerpVectors(pondLook, sheetLook, smoothSheet);
 
+    // Gentle arc along Y while gliding across the water toward the beach
+    _camFrom.y += Math.sin(Math.PI * smoothSheet) * 0.85;
+    _camFrom.z += Math.sin(Math.PI * smoothSheet) * 2.2;
+
     // Slight zoom-upward & forward glide as cross-dissolve hits
     _camTo.set(_camFrom.x, _camFrom.y + 1.1, _camFrom.z + 2.4);
     _lookTo.set(_lookFrom.x, _lookFrom.y + 1.8, _lookFrom.z);
@@ -261,17 +266,17 @@ export function createExperience(
     pondCamera.position.lerpVectors(_camFrom, _camTo, smoothExit);
     _lookCur.lerpVectors(_lookFrom, _lookTo, smoothExit);
 
-    // Gentle pointer parallax over pond
+    // Gentle pointer parallax over pond & beach
     if (pointerNdc && !reducedMotion) {
-      pondCamera.position.x += pointerNdc.x * 0.28 * (1 - smoothExit);
-      pondCamera.position.y += pointerNdc.y * 0.18 * (1 - smoothExit);
+      pondCamera.position.x += pointerNdc.x * 0.34 * (1 - smoothExit);
+      pondCamera.position.y += pointerNdc.y * 0.22 * (1 - smoothExit);
     }
 
     pondCamera.aspect = aspect;
     pondCamera.up.set(0, 1, 0);
     pondCamera.lookAt(_lookCur);
 
-    const fov = 35 + smoothExit * 6 + smoothSheet * -1.5;
+    const fov = 42 + smoothExit * 6 + smoothSheet * -1.0;
     if (Math.abs(pondCamera.fov - fov) > 0.05) {
       pondCamera.fov = fov;
       pondCamera.updateProjectionMatrix();

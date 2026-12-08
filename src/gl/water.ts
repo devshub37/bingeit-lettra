@@ -216,8 +216,9 @@ export function createRippleSim(
   }
   const dropQueue: QueuedDrop[] = [];
 
+  // Map world XY coordinates into lake simulation UV matching paintWater(toLake(worldXY))
   const toSimUV = (wx: number, wy: number, out: Vector2) =>
-    out.set(wx / cfg.domain + 0.5, wy / cfg.domain + 0.5);
+    out.set((wx * WATER_SCALE) / cfg.domain + 0.5, (-wy * WATER_SCALE) / cfg.domain + 0.5);
 
   const stepSim = (renderer: WebGPURenderer, substeps: number, fStr: number, frameDrops: Array<Vector4 | undefined>) => {
     const prevTarget = renderer.getRenderTarget();
@@ -511,21 +512,23 @@ export async function createPondWater(
     const varNoise = texture(noise, s.p.mul(0.05)).b.sub(0.5);
     const shoreDist = shore
       ? (() => {
-          const lp = vec2(lakeXY.x, lakeXY.y.negate())
-            .div(WATER_SCALE)
-            .sub(vec2(shore.origin.x, shore.origin.y));
-          const suv = lp.div(vec2(shore.size.x, shore.size.y));
-          const edge = min(min(lp.x, lp.y), min(float(shore.size.x).sub(lp.x), float(shore.size.y).sub(lp.y)));
-          return mix(float(1), texture(shore.texture, suv).r, smoothstep(0, 1, edge)).mul(shore.reach);
+          const worldXY = vec2(lakeXY.x, lakeXY.y.negate()).div(WATER_SCALE);
+          const suv = worldXY.sub(vec2(shore.origin.x, shore.origin.y)).div(vec2(shore.size.x, shore.size.y));
+          const inBounds = smoothstep(0, 0.04, suv.x)
+            .mul(smoothstep(1, 0.96, suv.x))
+            .mul(smoothstep(0, 0.04, suv.y))
+            .mul(smoothstep(1, 0.96, suv.y));
+          const rawDist = texture(shore.texture, vec2(suv.x, float(1).sub(suv.y))).r.mul(shore.reach);
+          return mix(float(shore.reach), rawDist, inBounds);
         })()
       : float(100);
 
-    const foamMask = shore ? smoothstep(0.28, 0, shoreDist).mul(0.85) : float(0);
+    const foamMask = shore ? smoothstep(0.45, 0.04, shoreDist).mul(0.52) : float(0);
     const breath = s.focus
       .mul(cfg.lace.breath * 0.02)
       .add(sunAmt.mul(cfg.light.widenLace * 0.05))
       .sub(clamp(stampsSum, 0, 1).mul(cfg.lace.bite * 0.03))
-      .add(foamMask);
+      .add(foamMask.mul(0.45));
 
     const laceShape = float(1).sub(aaStep(breath.add(cfg.lace.width), crease));
     const laceCoreShape = float(1).sub(aaStep(breath.add(cfg.lace.core), crease));
@@ -576,13 +579,28 @@ export async function createPondWater(
   // Distance fog/tint at far pond horizon
   const distFade = smoothstep(26, 68, length(positionWorld.sub(vec3(0, 0, WATER_Z))));
 
+  const shallowFade = shore
+    ? (() => {
+        const wXY = positionLocal.xy;
+        const suv = wXY.sub(vec2(shore.origin.x, shore.origin.y)).div(vec2(shore.size.x, shore.size.y));
+        const inB = smoothstep(0, 0.04, suv.x)
+          .mul(smoothstep(1, 0.96, suv.x))
+          .mul(smoothstep(0, 0.04, suv.y))
+          .mul(smoothstep(1, 0.96, suv.y));
+        const sd = texture(shore.texture, vec2(suv.x, float(1).sub(suv.y))).r;
+        const shoreEdge = smoothstep(0.01, 0.24, sd);
+        const shallow = float(1).sub(smoothstep(0.0, 0.9, sd)).mul(inB);
+        return { shallow, waterEdge: mix(float(1), shoreEdge, inB) };
+      })()
+    : { shallow: float(0), waterEdge: float(1) };
+
   const bodyMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  bodyMat.colorNode = mix(painted.body, color('#6fa3c7'), distFade.mul(0.35));
-  bodyMat.opacityNode = mix(painted.opacity, float(0.92), distFade).mul(opacityU);
+  bodyMat.colorNode = mix(mix(painted.body, color('#489779'), shallowFade.shallow.mul(0.42)), color('#6fa3c7'), distFade.mul(0.35));
+  bodyMat.opacityNode = mix(painted.opacity, float(0.14), shallowFade.shallow).mul(shallowFade.waterEdge).mul(opacityU);
 
   const foamMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  foamMat.colorNode = layerColor.div(max(layerAlpha, 1e-4));
-  foamMat.opacityNode = layerAlpha.mul(0.88).mul(float(1).sub(distFade)).mul(opacityU);
+  foamMat.colorNode = mix(layerColor.div(max(layerAlpha, 1e-4)), color('#f5f3dc'), shallowFade.shallow.mul(0.45));
+  foamMat.opacityNode = layerAlpha.mul(0.85).mul(float(1).sub(distFade)).mul(shallowFade.waterEdge).mul(opacityU);
 
   const geo = new PlaneGeometry(160, 160);
   const bodyMesh = new Mesh(geo, bodyMat);

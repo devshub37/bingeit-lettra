@@ -37,7 +37,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { createText, parseFont } from 'lettra/three';
-import { INK_CONFIG, WATER_CONFIG, WATER_Z } from './config';
+import { INK_CONFIG, WATER_CONFIG, WATER_SCALE, WATER_Z } from './config';
 import type { PondWater } from './water';
 
 export interface WaterInk {
@@ -142,11 +142,12 @@ export function createWaterInk(
   const dist = length(pa.sub(ba.mul(segT))).div(cfg.sim.dragRadius);
   const drag = exp(dist.mul(dist).mul(-2)).mul(fingerOnU);
 
-  const wSlope = water.slope(worldXY);
+  const toLake = (p: any) => vec2(p.x, p.y.negate()).mul(WATER_SCALE);
+  const wSlope = water.slope(toLake(worldXY));
   const nFlow = texture(water.noise, worldXY.mul(0.12).add(timeU.mul(vec2(0.03, 0.02)))).rg.sub(0.5);
   const flow = fingerVelU
     .mul(drag)
-    .sub(wSlope.mul(cfg.sim.slosh))
+    .sub(vec2(wSlope.x, wSlope.y.negate()).mul(cfg.sim.slosh))
     .add(nFlow.mul(stirAmount.mul(cfg.sim.swirl * 2)));
 
   const advUv = uvNode.sub(flow.mul(dtU).div(extentVec));
@@ -181,8 +182,9 @@ export function createWaterInk(
   // Display material beneath water surface
   const displayTexNode = texture(pingPong[0].texture);
   const dispWorldXY = worldCenterU.add(uvNode.sub(0.5).mul(extentVec));
+  const dispLakeXY = toLake(dispWorldXY);
   const depthScale = float(cfg.underwater.depth + 0.5);
-  const bendVec = water.bend(dispWorldXY, { drift: float(cfg.words.drift), touch: float(cfg.words.touch) }).mul(depthScale);
+  const bendVec = water.bend(dispLakeXY, { drift: float(cfg.words.drift), touch: float(cfg.words.touch) }).mul(depthScale);
   const clampedBend = bendVec.div(length(bendVec).div(depthScale.mul(cfg.words.maxBend)).add(1));
   const samp = displayTexNode.sample(uvNode.sub(clampedBend.div(extentVec)));
 
@@ -191,7 +193,7 @@ export function createWaterInk(
   const soft = smoothstep(0.02, 0.85, samp.r);
   const inkAlpha = mix(crisp, soft, smoothstep(0, 0.35, samp.g));
 
-  const wPaint = water.paint(dispWorldXY);
+  const wPaint = water.paint(dispLakeXY);
   const waterBody = wPaint.body;
   const bodyNorm = waterBody.div(max(max(waterBody.r, waterBody.g), waterBody.b).max(1e-4)).max(0.001);
   const tintedInk = color(cfg.words.color).mul(pow(bodyNorm, float(cfg.underwater.absorb * cfg.underwater.depth * 2)));

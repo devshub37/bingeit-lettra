@@ -185,8 +185,8 @@ export function createFloatingLeavesAndFlowers(leafAtlas: Texture, flowerAtlas: 
   const scatter = (count: number, seedBase: number, minDist: number): Vector2[] => {
     const out: Vector2[] = [];
     for (let i = 0; out.length < count && i < count * 80; i++) {
-      const p = new Vector2((hash01(seedBase + i * 2) - 0.5) * 26, (hash01(seedBase + i * 2 + 1) - 0.5) * 20);
-      if (isOnShore(p.x, p.y, -0.3)) continue;
+      const p = new Vector2((hash01(seedBase + i * 2) - 0.5) * 32, (hash01(seedBase + i * 2 + 1) - 0.5) * 24);
+      if (isOnShore(p.x, p.y, -0.22)) continue;
       if (clearZones.some((z) => Math.abs(p.x - z.x) < z.halfWidth && Math.abs(p.y - z.y) < z.halfHeight)) continue;
       if ([...placed, ...out].some((other) => other.distanceTo(p) < minDist)) continue;
       out.push(p);
@@ -195,8 +195,8 @@ export function createFloatingLeavesAndFlowers(leafAtlas: Texture, flowerAtlas: 
     return out;
   };
 
-  const leafSpots = scatter(26, 204, 2.05);
-  const flowerSpots = scatter(9, 501, 1.9);
+  const leafSpots = scatter(34, 204, 2.05);
+  const flowerSpots = scatter(11, 501, 1.9);
 
   const cellU = uniform(new Vector2(0, 0)).onObjectUpdate(({ object }: any) => object?.userData?.cell ?? new Vector2(0, 0));
 
