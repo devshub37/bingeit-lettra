@@ -37,6 +37,7 @@ import { configureFontTexture, createRichText, defineFamily, loadFont } from 'le
 import type { RichSpan, RichTextHandle } from 'lettra/three';
 import { BINGEIT_LAKE_NOTE, NoteBlock, SHEET_PLACE, WATER_Z } from './config';
 import type { PondWater } from './water';
+import type { WindSample } from './beachWind';
 
 export interface SheetHandle {
   root: Group;
@@ -45,7 +46,12 @@ export interface SheetHandle {
   setBlocks(next: NoteBlock[]): void;
   setEditing(editing: boolean): void;
   isEditing(): boolean;
-  update(time: number, dt: number, reducedMotion: boolean): void;
+  update(
+    time: number,
+    dt: number,
+    reducedMotion: boolean,
+    sampleWind?: (x: number, y: number, out: WindSample) => void,
+  ): void;
   headOnScreen(camera: Camera, width: number, height: number): { x: number; y: number } | undefined;
   dispose(): void;
 }
@@ -86,6 +92,7 @@ export function createLakeSheet(
 
   const timeU = uniform(0);
   const editingU = uniform(0);
+  const gustU = uniform(0);
   const toLakeU = uniform(new Matrix4());
 
   // Paper geometry with enough subdivisions for natural wind ripple, cupped curl & water buoyancy
@@ -98,11 +105,11 @@ export function createLakeSheet(
     // Gentle paper settle & corner curl while resting on the sandy beach
     const waveBob = sin(timeU.mul(1.4).add(localXY.x.mul(0.6)).add(localXY.y.mul(0.5))).mul(0.012);
     const flap = sin(timeU.mul(2.1).add(localXY.x.mul(1.0)).sub(localXY.y.mul(0.7)))
-      .mul(0.018)
+      .mul(float(0.018).add(gustU.mul(0.038)))
       .mul(smoothstep(0, halfW, localXY.x.abs()));
     const cup = localXY.x.div(halfW).pow(2).add(localXY.y.div(halfH).pow(2)).mul(0.085);
     const cornerDist = length(vec2(localXY.x.sub(halfW), localXY.y.sub(halfH)));
-    const cornerCurl = smoothstep(1.3, 0, cornerDist).mul(0.22);
+    const cornerCurl = smoothstep(1.3, 0, cornerDist).mul(float(0.22).add(gustU.mul(0.14)));
     const windRelax = float(1).sub(editingU.mul(0.6));
     return waveBob.add(flap).add(cup).add(cornerCurl).mul(windRelax);
   };
@@ -165,7 +172,28 @@ export function createLakeSheet(
   leafMat.alphaTestNode = float(0.45);
   const leafGeo = new PlaneGeometry(0.55, 0.48);
 
-  CORNER_LEAVES.forEach((l) => {
+  interface CornerLeafState {
+    mesh: Mesh;
+    restX: number;
+    restY: number;
+    restAngle: number;
+    scale: number;
+    dx: number;
+    dy: number;
+    vx: number;
+    vy: number;
+    zLift: number;
+    vz: number;
+    turn: number;
+    spin: number;
+    tiltX: number;
+    tiltY: number;
+    phase: number;
+  }
+
+  const cornerLeaves: CornerLeafState[] = [];
+
+  CORNER_LEAVES.forEach((l, idx) => {
     const lm = new Mesh(leafGeo, leafMat);
     lm.userData = { cell: l.cell };
     lm.position.set(l.x, l.y, 0.085);
@@ -173,6 +201,24 @@ export function createLakeSheet(
     lm.scale.setScalar(l.scale);
     lm.renderOrder = 3.2;
     root.add(lm);
+    cornerLeaves.push({
+      mesh: lm,
+      restX: l.x,
+      restY: l.y,
+      restAngle: l.angle,
+      scale: l.scale,
+      dx: 0,
+      dy: 0,
+      vx: 0,
+      vy: 0,
+      zLift: 0,
+      vz: 0,
+      turn: l.angle,
+      spin: 0,
+      tiltX: 0,
+      tiltY: 0,
+      phase: idx * 2.1,
+    });
   });
 
   // Load multi-weight serif family for Lettra rich text on the floating note
@@ -274,6 +320,8 @@ export function createLakeSheet(
   });
 
   const headWorld = new Vector3();
+  const _cornerWorld = new Vector3();
+  const _cornerWind: WindSample = { fx: 0, fy: 0, lift: 0, swirl: 0 };
 
   return {
     root,
@@ -292,12 +340,57 @@ export function createLakeSheet(
     isEditing() {
       return isEdit;
     },
-    update(time: number, _dt: number, reducedMotion: boolean) {
+    update(
+      time: number,
+      dt: number,
+      reducedMotion: boolean,
+      sampleWind?: (x: number, y: number, out: WindSample) => void,
+    ) {
       timeU.value = reducedMotion ? 0 : time;
       root.updateMatrixWorld(true);
       toLakeU.value.copy(root.matrixWorld);
       textContainer.updateMatrixWorld(true);
       textWorldToPaper.value.copy(root.matrixWorld).invert().multiply(textContainer.matrixWorld);
+
+      let maxPaperGust = 0;
+      if (sampleWind && !reducedMotion) {
+        sampleWind(SHEET_PLACE.x, SHEET_PLACE.y, _cornerWind);
+        maxPaperGust = Math.min(_cornerWind.lift, 1.8);
+        for (const cl of cornerLeaves) {
+          _cornerWorld.set(cl.restX + cl.dx, cl.restY + cl.dy, 0).applyMatrix4(root.matrixWorld);
+          sampleWind(_cornerWorld.x, _cornerWorld.y, _cornerWind);
+
+          // Rotate world wind into sheet-local axes cleanly
+          const cosY = Math.cos(SHEET_PLACE.yaw);
+          const sinY = Math.sin(SHEET_PLACE.yaw);
+          const lfx = _cornerWind.fx * cosY + _cornerWind.fy * sinY;
+          const lfy = -_cornerWind.fx * sinY + _cornerWind.fy * cosY;
+
+          cl.vx += (lfx * 1.15 - cl.dx * 16.0) * dt;
+          cl.vy += (lfy * 1.15 - cl.dy * 16.0) * dt;
+          cl.vx *= Math.exp(-dt * 4.5);
+          cl.vy *= Math.exp(-dt * 4.5);
+          cl.dx = Math.max(-0.55, Math.min(0.55, cl.dx + cl.vx * dt));
+          cl.dy = Math.max(-0.55, Math.min(0.55, cl.dy + cl.vy * dt));
+
+          cl.vz += (_cornerWind.lift * 2.8 - 5.2 * cl.zLift - cl.vz * 3.8) * dt;
+          cl.zLift = Math.max(0, Math.min(0.35, cl.zLift + cl.vz * dt));
+          cl.spin += (_cornerWind.swirl * 3.2 - (cl.turn - cl.restAngle) * 14.0 - cl.spin * 4.6) * dt;
+          cl.turn += cl.spin * dt;
+
+          const activeAir = cl.zLift > 0.015;
+          const tx = activeAir ? Math.sin(time * 9 + cl.phase) * 0.35 : 0;
+          const ty = activeAir ? Math.cos(time * 7.8 + cl.phase) * 0.32 : 0;
+          cl.tiltX += (tx - cl.tiltX) * Math.min(1, dt * 10);
+          cl.tiltY += (ty - cl.tiltY) * Math.min(1, dt * 10);
+
+          cl.mesh.position.set(cl.restX + cl.dx, cl.restY + cl.dy, 0.085 + cl.zLift);
+          cl.mesh.rotation.set(cl.tiltX, cl.tiltY, cl.turn);
+          cl.mesh.scale.setScalar(cl.scale * (1 + cl.zLift * 0.14));
+          maxPaperGust = Math.max(maxPaperGust, Math.min(_cornerWind.lift, 1.8));
+        }
+      }
+      gustU.value += (maxPaperGust - gustU.value) * Math.min(1, dt * 6);
     },
     headOnScreen(camera: Camera, width: number, height: number) {
       if (width <= 0 || height <= 0) return undefined;

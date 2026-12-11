@@ -24,7 +24,7 @@ import {
   TV_CONFIG,
   WATER_Z,
 } from './config';
-import { createPondShore } from './shore';
+import { createPondShore, isOnShore } from './shore';
 import { createPondWater } from './water';
 import { createPondBed } from './bed';
 import { createWaterInk } from './waterInk';
@@ -332,7 +332,8 @@ export function createExperience(
 
           foliage.update(elapsed, dt, reducedMotion);
           koi.update(dt, progressJ < 1.78, reducedMotion);
-          sheet.update(elapsed, dt, reducedMotion);
+          shore?.update(elapsed, dt, reducedMotion);
+          sheet.update(elapsed, dt, reducedMotion, shore?.sampleWind);
 
           renderer.render(pondScene, pondCamera);
 
@@ -392,11 +393,21 @@ export function createExperience(
 
     if (progressJ < 1.88) {
       const pt = pondHitWorld(ndc.x, ndc.y);
-      if (pt && water && waterInk && foliage && koi) {
-        water.moveFinger(pt.x, pt.y);
-        waterInk.moveFinger(pt.x, pt.y);
-        foliage.field.moveFinger(pt.x, pt.y);
-        koi.noticePointer(pt.x, pt.y, 0.016);
+      if (pt) {
+        if (progressJ >= 0.85 && isOnShore(pt.x, pt.y, -0.02)) {
+          // On land (sandy beach): cursor generates a swift of wind & scatters beach leaves without rippling pond
+          water?.liftFinger();
+          waterInk?.liftFinger();
+          foliage?.field.liftFinger();
+          shore?.blowWind(pt.x, pt.y);
+        } else if (water && waterInk && foliage && koi) {
+          // On water: preserve exact water ripples, underwater ink swirl, pond leaves & koi physics
+          shore?.liftWind();
+          water.moveFinger(pt.x, pt.y);
+          waterInk.moveFinger(pt.x, pt.y);
+          foliage.field.moveFinger(pt.x, pt.y);
+          koi.noticePointer(pt.x, pt.y, 0.016);
+        }
       }
       if (activeHit) {
         activeHit = null;
@@ -412,6 +423,7 @@ export function createExperience(
 
   function onPointerLeave(): void {
     pointerNdc = null;
+    shore?.liftWind();
     water?.liftFinger();
     waterInk?.liftFinger();
     foliage?.field.liftFinger();
@@ -426,11 +438,15 @@ export function createExperience(
 
     if (progressJ < 1.88) {
       const pt = pondHitWorld(ndc.x, ndc.y);
-      if (pt && water && foliage && koi) {
-        water.ripple(pt.x, pt.y);
-        foliage.field.ring(pt.x, pt.y, 1.35);
-        koi.scatter(pt.x, pt.y);
-        callbacks.onPondClick?.();
+      if (pt) {
+        if (progressJ >= 0.85 && isOnShore(pt.x, pt.y, -0.02)) {
+          shore?.gustBurst(pt.x, pt.y);
+        } else if (water && foliage && koi) {
+          water.ripple(pt.x, pt.y);
+          foliage.field.ring(pt.x, pt.y, 1.35);
+          koi.scatter(pt.x, pt.y);
+          callbacks.onPondClick?.();
+        }
       }
     } else if (tvFinale) {
       const hit = tvFinale.hitTest(ndc.x, ndc.y);

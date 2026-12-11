@@ -27,6 +27,7 @@ import {
   vec3,
 } from 'three/tsl';
 import { SHEET_PLACE, WATER_Z } from './config';
+import { createBeachWind, WindSample } from './beachWind';
 
 // Lettra-faithful curved eastern sandy beach shoreline housing the bingeIT note
 const SHORE_AREA = {
@@ -106,6 +107,11 @@ export interface PondShore {
   size: Vector2;
   reach: number;
   scatterBeachProps(leafAtlas: Texture, flowerAtlas: Texture): void;
+  blowWind(x: number, y: number): void;
+  gustBurst(x: number, y: number): void;
+  liftWind(): void;
+  sampleWind(x: number, y: number, out: WindSample): void;
+  update(time: number, dt: number, reducedMotion: boolean): void;
   dispose(): void;
 }
 
@@ -218,7 +224,33 @@ export function createPondShore(): PondShore {
   root.name = 'pond shore group';
   root.add(beachMesh);
 
+  const wind = createBeachWind();
+  root.add(wind.root);
+
+  interface BeachLeafBody {
+    mesh: Mesh;
+    shadow: Mesh;
+    restX: number;
+    restY: number;
+    restTurn: number;
+    scale: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    zLift: number;
+    vz: number;
+    turn: number;
+    spin: number;
+    tiltX: number;
+    tiltY: number;
+    phase: number;
+    flutter: number;
+  }
+
+  const beachLeaves: BeachLeafBody[] = [];
   const propsDisposables: Array<{ dispose(): void }> = [];
+  const _windSample: WindSample = { fx: 0, fy: 0, lift: 0, swirl: 0 };
 
   function hash01(seed: number): number {
     const v = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
@@ -292,6 +324,26 @@ export function createPondShore(): PondShore {
       sh.renderOrder = 0.1;
 
       propGroup.add(sh, lm);
+      beachLeaves.push({
+        mesh: lm,
+        shadow: sh,
+        restX: wx,
+        restY: wy,
+        restTurn: rotZ,
+        scale: sc,
+        x: wx,
+        y: wy,
+        vx: 0,
+        vy: 0,
+        zLift: 0,
+        vz: 0,
+        turn: rotZ,
+        spin: 0,
+        tiltX: 0,
+        tiltY: 0,
+        phase: i * 1.13,
+        flutter: (i % 2 === 0 ? 1 : -1) * (0.65 + hash01(i + 19) * 0.7),
+      });
       placed++;
     }
 
@@ -314,6 +366,92 @@ export function createPondShore(): PondShore {
     root.add(propGroup);
   }
 
+  function update(time: number, dt: number, reducedMotion: boolean): void {
+    wind.update(time, dt, reducedMotion);
+
+    if (reducedMotion) return;
+
+    const gravity = 4.6;
+    for (const lf of beachLeaves) {
+      wind.sampleAt(lf.x, lf.y, _windSample);
+
+      // Horizontal aerodynamic push & curl from cursor wind
+      const gustAccel = 3.2;
+      lf.vx += (_windSample.fx * gustAccel + Math.sin(time * 7 + lf.phase) * _windSample.lift * 0.8) * dt;
+      lf.vy += (_windSample.fy * gustAccel + Math.cos(time * 6.3 + lf.phase) * _windSample.lift * 0.8) * dt;
+
+      // Vertical lift when swept by fast breeze
+      if (_windSample.lift > 0.05) {
+        lf.vz += _windSample.lift * (3.6 + 0.9 * Math.sin(lf.phase)) * dt;
+        lf.spin += _windSample.swirl * lf.flutter * 5.2 * dt;
+      }
+
+      // Soft spring return toward balanced scatter positions once settled back onto sand
+      const airborne = lf.zLift > 0.03;
+      const spring = airborne ? 0.16 : 0.72;
+      lf.vx += (lf.restX - lf.x) * spring * dt;
+      lf.vy += (lf.restY - lf.y) * spring * dt;
+
+      // Air drag & ground sand friction
+      const dragXY = Math.exp(-(airborne ? 2.4 : 5.8) * dt);
+      lf.vx *= dragXY;
+      lf.vy *= dragXY;
+
+      lf.x += lf.vx * dt;
+      lf.y += lf.vy * dt;
+
+      // Gently keep beach leaves on sand above waterline and outside central reading copy
+      const groundElev = shoreElevation(lf.x, lf.y) - WATER_Z;
+      if (groundElev < 0.015) {
+        lf.x += 0.08;
+        lf.vx = Math.abs(lf.vx) * 0.4;
+      }
+      const { sx, sy } = toBeachLocal(lf.x, lf.y);
+      const padW = SHEET_PLACE.width * 0.44;
+      const padH = SHEET_PLACE.height * 0.44;
+      if (Math.abs(sx) < padW && Math.abs(sy) < padH) {
+        // Skim softly around note perimeter instead of settling across body text
+        const pushOutX = padW - Math.abs(sx);
+        const pushOutY = padH - Math.abs(sy);
+        if (pushOutX < pushOutY) lf.vx += Math.sign(sx || lf.flutter) * 3.5 * dt;
+        else lf.vy += Math.sign(sy || 1) * 3.5 * dt;
+      }
+
+      // Vertical bounce / flutter settle
+      lf.vz -= gravity * dt;
+      lf.zLift += lf.vz * dt;
+      if (lf.zLift <= 0) {
+        lf.zLift = 0;
+        lf.vz = Math.abs(lf.vz) > 0.65 ? -lf.vz * 0.18 : 0;
+      }
+
+      // Spin & 3D tilt flutter while lifted in wind
+      lf.spin *= Math.exp(-(airborne ? 1.8 : 6.2) * dt);
+      const speedMag = Math.hypot(lf.vx, lf.vy);
+      lf.turn += (lf.spin + lf.flutter * speedMag * 0.15) * dt;
+      // Gently align rest turn when calm
+      const restDelta = Math.atan2(Math.sin(lf.restTurn - lf.turn), Math.cos(lf.restTurn - lf.turn));
+      if (!airborne && speedMag < 0.15) {
+        lf.turn += restDelta * Math.min(1, dt * 1.2);
+      }
+
+      const targetTiltX = airborne ? Math.sin(time * 9.5 + lf.phase) * 0.52 : 0;
+      const targetTiltY = airborne ? Math.cos(time * 8.2 + lf.phase) * 0.48 : 0;
+      lf.tiltX += (targetTiltX - lf.tiltX) * Math.min(1, dt * 12);
+      lf.tiltY += (targetTiltY - lf.tiltY) * Math.min(1, dt * 12);
+
+      const baseZ = WATER_Z + Math.max(0.015, groundElev);
+      lf.mesh.position.set(lf.x, lf.y, baseZ + 0.016 + lf.zLift);
+      lf.mesh.rotation.set(lf.tiltX, lf.tiltY, lf.turn);
+      lf.mesh.scale.setScalar(lf.scale * (1 + lf.zLift * 0.12));
+      lf.mesh.renderOrder = lf.zLift > 0.05 ? 3.45 : 0.3;
+
+      lf.shadow.position.set(lf.x - 0.08 - lf.zLift * 0.42, lf.y - 0.1 - lf.zLift * 0.55, baseZ + 0.008);
+      lf.shadow.rotation.z = lf.turn;
+      lf.shadow.scale.setScalar(lf.scale * (1.04 + lf.zLift * 0.15));
+    }
+  }
+
   return {
     root,
     distanceTexture,
@@ -321,7 +459,21 @@ export function createPondShore(): PondShore {
     size,
     reach,
     scatterBeachProps,
+    blowWind(x: number, y: number) {
+      wind.moveWind(x, y, shoreElevation(x, y));
+    },
+    gustBurst(x: number, y: number) {
+      wind.burst(x, y, shoreElevation(x, y));
+    },
+    liftWind() {
+      wind.liftWind();
+    },
+    sampleWind(x: number, y: number, out: WindSample) {
+      wind.sampleAt(x, y, out);
+    },
+    update,
     dispose() {
+      wind.dispose();
       geo.dispose();
       mat.dispose();
       distanceTexture.dispose();
