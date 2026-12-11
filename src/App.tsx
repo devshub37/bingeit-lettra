@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { BINGEIT_LAKE_NOTE, JOURNEY_STOPS, NoteBlock, TV_CONFIG } from './gl/config';
+import { BINGEIT_LAKE_NOTE, JOURNEY_STOPS, TV_CONFIG } from './gl/config';
 import { createExperience, ExperienceController } from './gl/experience';
 import { ScreenId, ScreenScreenInfo, TvHit } from './gl/tvFinale';
 import { Soundscape } from './audio/soundscape';
-import { Header } from './components/Header';
-import { LakeSheetOverlay } from './components/LakeSheetOverlay';
 import { TvOverlay } from './components/TvOverlay';
 import { EndingSection } from './components/EndingSection';
 
@@ -24,12 +22,7 @@ export function App() {
   const [veilOpacity, setVeilOpacity] = useState(0);
   const [cursorMode, setCursorMode] = useState<'default' | 'pointer' | 'text'>('default');
 
-  const [sheetAnchor, setSheetAnchor] = useState({ x: 0, y: 0, scale: 1, visible: false });
-  const [sheetEditing, setSheetEditing] = useState(false);
-  const [sheetBlocks, setSheetBlocks] = useState<NoteBlock[]>(BINGEIT_LAKE_NOTE);
-
   const [screenInfos, setScreenInfos] = useState<ScreenScreenInfo[]>([]);
-  const [muted, setMuted] = useState(true);
   const [passModalOpen, setPassModalOpen] = useState(false);
 
   // Initialize Soundscape & 3D WebGPU/WebGL Experience
@@ -46,7 +39,6 @@ export function App() {
         console.error('[bingeit-3d]', err);
         setGlError(err instanceof Error ? err.message : 'Unable to initialize 3D scene.');
       },
-      onSheetAnchor: (anchor) => setSheetAnchor(anchor),
       onScreenInfos: (infos) => setScreenInfos(infos),
       onVeilChange: (op) => setVeilOpacity(op),
       onHoverHit: (hit: TvHit | null) => {
@@ -133,30 +125,10 @@ export function App() {
     window.scrollTo({ top: offset, behavior: 'smooth' });
   }
 
-  const activeChapter: 'pond' | 'note' | 'tv' | 'ending' =
-    progressJ < 0.72
-      ? 'pond'
-      : progressJ < JOURNEY_STOPS.tvStart - 0.04
-        ? 'note'
-        : progressJ < 2.94
-          ? 'tv'
-          : 'ending';
-
   const stageOpacity = progressJ > 2.96 ? Math.max(0.18, 1 - (progressJ - 2.96) * 18) : 1;
 
   return (
     <>
-      <Header
-        activeChapter={activeChapter}
-        muted={muted}
-        onJump={jumpToSection}
-        onToggleMute={() => {
-          if (!soundRef.current) return;
-          setMuted(soundRef.current.toggleMute());
-        }}
-        onOpenPassModal={() => setPassModalOpen(true)}
-      />
-
       {/* Persistent WebGPU / WebGL2 Stage */}
       <div className="gl-stage" style={{ opacity: stageOpacity }}>
         <canvas
@@ -169,30 +141,6 @@ export function App() {
 
       {/* Smooth dark cross-dissolve veil between sunlit pond and dark TV desk */}
       <div className="scene-veil" style={{ opacity: veilOpacity }} aria-hidden="true" />
-
-      {/* Chapter cues */}
-      {activeChapter === 'pond' && (
-        <div className="chapter-hint-pill">
-          <span className="chapter-hint-dot" aria-hidden="true" />
-          <span>Move cursor or click water to ripple leaves &amp; scatter koi · Scroll to continue</span>
-        </div>
-      )}
-
-      {/* Floating Lake Note Interactive Overlay */}
-      <LakeSheetOverlay
-        visible={progressJ >= 0.92 && progressJ <= JOURNEY_STOPS.tvStart - 0.02}
-        anchor={sheetAnchor}
-        editing={sheetEditing}
-        blocks={sheetBlocks}
-        onToggleEdit={(editing) => {
-          setSheetEditing(editing);
-          expRef.current?.setSheetEditing(editing);
-        }}
-        onUpdateBlocks={(next) => {
-          setSheetBlocks(next);
-          expRef.current?.setSheetBlocks(next);
-        }}
-      />
 
       {/* Interactive TV Wall Movie Poster Hitboxes & Hover Tooltip */}
       <TvOverlay
@@ -239,7 +187,7 @@ export function App() {
           aria-label="About bingeIT — Note on the Lake"
         >
           <article className="sr-only">
-            {sheetBlocks.map((b, i) =>
+            {BINGEIT_LAKE_NOTE.map((b, i) =>
               b.kind === 'heading' ? <h2 key={i}>{b.text}</h2> : <p key={i}>{b.text}</p>,
             )}
           </article>
