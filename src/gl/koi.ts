@@ -138,7 +138,7 @@ export function createKoiSchool(
     });
     const tone = isFin ? mix(baseTone, vec3(1), cfg.look.finLight) : baseTone;
     m.positionNode = displacedPos;
-    m.colorNode = mix(tone.mul(causticBoost.add(1)), color('#01241a'), depthFrac.mul(cfg.depth.murk));
+    m.colorNode = mix(tone.mul(causticBoost.add(1)), color('#073866'), depthFrac.mul(cfg.depth.murk));
     if (isFin) m.opacityNode = float(cfg.look.fin);
     return m;
   };
@@ -151,7 +151,7 @@ export function createKoiSchool(
   shadowOpacityAttr.setUsage(DynamicDrawUsage);
   const shadowMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   const sdDist = length(uv().sub(0.5).mul(2));
-  shadowMat.colorNode = color('#01241a');
+  shadowMat.colorNode = color('#073866');
   shadowMat.opacityNode = float(1)
     .sub(smoothstep(0.05, 1, sdDist))
     .mul(instancedBufferAttribute(shadowOpacityAttr))

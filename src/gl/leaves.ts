@@ -214,7 +214,7 @@ export function createFloatingLeavesAndFlowers(leafAtlas: Texture, flowerAtlas: 
 
   // Subtle drop shadows beneath leaves & flowers on water
   const shadowMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  shadowMat.colorNode = vec3(0.02, 0.08, 0.05);
+  shadowMat.colorNode = vec3(0.02, 0.08, 0.16);
   shadowMat.opacityNode = texture(leafAtlas, uv().add(cellU).div(vec2(COLS, ROWS))).a.mul(0.28);
   const shadowGeo = new PlaneGeometry(0.52, 0.44);
 

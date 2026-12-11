@@ -98,7 +98,7 @@ export function createExperience(
   renderer.setSize(viewportW, viewportH, false);
 
   const pondScene = new Scene();
-  const pondBgColor = new Color('#052017');
+  const pondBgColor = new Color('#0b4d82');
   const beachBgColor = new Color('#f4cf90');
   pondScene.background = pondBgColor.clone();
 

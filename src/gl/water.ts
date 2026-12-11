@@ -550,7 +550,7 @@ export async function createPondWater(
       { tint: shadeCol(samplePalette('laceCore', sunAmt)), mask: aaStep(cfg.ripples.threshold, s.wave).mul(cfg.ripples.crest) },
       { tint: shadeCol(samplePalette('stamp3', sunAmt)), mask: aaStep(cfg.ripples.threshold, s.wave.negate()).mul(cfg.ripples.trough) },
       {
-        tint: shadeCol(vec3(0.97, 0.94, 0.74)),
+        tint: shadeCol(vec3(0.92, 0.98, 1.0)),
         mask: laceCoreShape.mul(smoothstep(0.55, 0.75, s.focus)).mul(cfg.lace.glints),
       },
     ];
@@ -595,11 +595,11 @@ export async function createPondWater(
     : { shallow: float(0), waterEdge: float(1) };
 
   const bodyMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  bodyMat.colorNode = mix(mix(painted.body, color('#489779'), shallowFade.shallow.mul(0.42)), color('#6fa3c7'), distFade.mul(0.35));
-  bodyMat.opacityNode = mix(painted.opacity, float(0.14), shallowFade.shallow).mul(shallowFade.waterEdge).mul(opacityU);
+  bodyMat.colorNode = mix(mix(painted.body, color('#5cd2f8'), shallowFade.shallow.mul(0.45)), color('#7bc4f0'), distFade.mul(0.35));
+  bodyMat.opacityNode = mix(painted.opacity, float(0.16), shallowFade.shallow).mul(shallowFade.waterEdge).mul(opacityU);
 
   const foamMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  foamMat.colorNode = mix(layerColor.div(max(layerAlpha, 1e-4)), color('#f5f3dc'), shallowFade.shallow.mul(0.45));
+  foamMat.colorNode = mix(layerColor.div(max(layerAlpha, 1e-4)), color('#f0faff'), shallowFade.shallow.mul(0.52));
   foamMat.opacityNode = layerAlpha.mul(0.85).mul(float(1).sub(distFade)).mul(shallowFade.waterEdge).mul(opacityU);
 
   const geo = new PlaneGeometry(160, 160);
