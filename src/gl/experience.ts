@@ -5,6 +5,7 @@ import {
   PerspectiveCamera,
   Plane,
   Raycaster,
+  RenderTarget,
   Scene,
   SRGBColorSpace,
   Texture,
@@ -43,7 +44,6 @@ export interface ExperienceCallbacks {
   onPondClick?: () => void;
   onPosterCycle?: () => void;
   onKeyClick?: () => void;
-  onTerminalFocus?: (focused: boolean) => void;
 }
 
 export interface ExperienceController {
@@ -52,11 +52,6 @@ export interface ExperienceController {
   setSheetEditing(editing: boolean): void;
   setSheetBlocks(blocks: NoteBlock[]): void;
   getSheetBlocks(): NoteBlock[];
-  setTerminalFocus(focused: boolean): void;
-  typeChar(ch: string): void;
-  backspace(): void;
-  submitCommand(): string | null;
-  getTerminalText(): string;
   cyclePosterOnScreen(id: ScreenId): void;
   setHoveredScreen(id: ScreenId | null): void;
   resize(width: number, height: number): void;
@@ -108,6 +103,19 @@ export function createExperience(
   const pondCamera = new PerspectiveCamera(42, Math.max(viewportW / viewportH, 0.25), 0.1, 120);
   pondCamera.position.set(0, -2.0, 19.0);
   pondCamera.lookAt(0, 0.2, 0);
+
+  // Offscreen camera & target framing the live Note on the Beach to display inside main CRT screen_hero
+  const insetTarget = new RenderTarget(1440, 1290, {
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+    depthBuffer: true,
+    generateMipmaps: false,
+  });
+  const insetCamera = new PerspectiveCamera(41, 1440 / 1290, 0.1, 120);
+  insetCamera.position.set(SHEET_PLACE.x - 1.15, SHEET_PLACE.y - 1.55, 14.2);
+  insetCamera.up.set(0, 1, 0);
+  insetCamera.lookAt(SHEET_PLACE.x - 0.35, SHEET_PLACE.y + 0.08, SHEET_PLACE.z);
+  insetCamera.updateMatrixWorld(true);
 
   const waterPlane = new Plane(new Vector3(0, 0, 1), -WATER_Z);
   const raycaster = new Raycaster();
@@ -215,8 +223,8 @@ export function createExperience(
       pondScene.add(foliage.root);
       pondScene.add(sheet.root);
 
-      // Start TV Stack loading right after pond essentials finish (or concurrently)
-      tvFinale = createTvFinale();
+      // Create TV Stack finale fed with live Beach Note RenderTarget texture on main CRT
+      tvFinale = createTvFinale(insetTarget.texture);
       void tvFinale.ready;
 
       // Bake pond riverbed & warm up first frame
@@ -248,35 +256,34 @@ export function createExperience(
     const toSheetT = Math.min(Math.max((j - 0.68) / (1.24 - 0.68), 0), 1);
     const smoothSheet = toSheetT * toSheetT * (3 - 2 * toSheetT);
 
-    // Subtle upward pull during final exit into TV room (1.68 .. 1.95)
-    const toExitT = Math.min(Math.max((j - 1.66) / 0.28, 0), 1);
-    const smoothExit = toExitT * toExitT * (3 - 2 * toExitT);
+    // Align cleanly toward the inset framing as handoff to TV monitor approaches [1.66 .. 1.90]
+    const toInsetT = Math.min(Math.max((j - 1.66) / 0.24, 0), 1);
+    const smoothInset = toInsetT * toInsetT * (3 - 2 * toInsetT);
 
     _camFrom.lerpVectors(pondPos, sheetPos, smoothSheet);
     _lookFrom.lerpVectors(pondLook, sheetLook, smoothSheet);
 
     // Gentle arc along Y while gliding across the water toward the beach
-    _camFrom.y += Math.sin(Math.PI * smoothSheet) * 0.85;
-    _camFrom.z += Math.sin(Math.PI * smoothSheet) * 2.2;
+    _camFrom.y += Math.sin(Math.PI * smoothSheet) * 0.85 * (1 - smoothInset);
+    _camFrom.z += Math.sin(Math.PI * smoothSheet) * 2.2 * (1 - smoothInset);
 
-    // Slight zoom-upward & forward glide as cross-dissolve hits
-    _camTo.set(_camFrom.x, _camFrom.y + 1.1, _camFrom.z + 2.4);
-    _lookTo.set(_lookFrom.x, _lookFrom.y + 1.8, _lookFrom.z);
+    // Converge onto insetCamera view of the Beach Note so entering the CRT screen feels continuous
+    _camTo.copy(insetCamera.position);
+    _lookTo.set(SHEET_PLACE.x - 0.35, SHEET_PLACE.y + 0.08, SHEET_PLACE.z);
 
-    pondCamera.position.lerpVectors(_camFrom, _camTo, smoothExit);
-    _lookCur.lerpVectors(_lookFrom, _lookTo, smoothExit);
+    pondCamera.position.lerpVectors(_camFrom, _camTo, smoothInset);
+    _lookCur.lerpVectors(_lookFrom, _lookTo, smoothInset);
 
-    // Gentle pointer parallax over pond & beach
     if (pointerNdc && !reducedMotion) {
-      pondCamera.position.x += pointerNdc.x * 0.34 * (1 - smoothExit);
-      pondCamera.position.y += pointerNdc.y * 0.22 * (1 - smoothExit);
+      pondCamera.position.x += pointerNdc.x * 0.34 * (1 - smoothInset);
+      pondCamera.position.y += pointerNdc.y * 0.22 * (1 - smoothInset);
     }
 
     pondCamera.aspect = aspect;
     pondCamera.up.set(0, 1, 0);
     pondCamera.lookAt(_lookCur);
 
-    const fov = 42 + smoothExit * 6 + smoothSheet * -1.0;
+    const fov = 42 + smoothSheet * -1.0;
     if (Math.abs(pondCamera.fov - fov) > 0.05) {
       pondCamera.fov = fov;
       pondCamera.updateProjectionMatrix();
@@ -301,16 +308,16 @@ export function createExperience(
       const damp = reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
       progressJ += (targetProgressJ - progressJ) * damp;
 
-      // Transition veil peaks around j = 1.88 so sunny lake flows seamlessly into moody TV room
+      // Soft subtle dusk bridge strictly around j = 1.88 swap
       const veilRaw =
-        progressJ < 1.68
+        progressJ < 1.78
           ? 0
-          : progressJ > 2.08
+          : progressJ > 1.98
             ? 0
             : progressJ <= 1.88
-              ? (progressJ - 1.68) / 0.2
-              : (2.08 - progressJ) / 0.2;
-      const veil = Math.max(0, Math.min(1, veilRaw));
+              ? (progressJ - 1.78) / 0.1
+              : (1.98 - progressJ) / 0.1;
+      const veil = Math.max(0, Math.min(0.32, veilRaw * 0.32));
       if (Math.abs(veil - lastVeil) > 0.008) {
         lastVeil = veil;
         callbacks.onVeilChange?.(veil);
@@ -349,6 +356,19 @@ export function createExperience(
         }
       } else if (tvFinale) {
         callbacks.onSheetAnchor?.({ x: 0, y: 0, scale: 1, visible: false });
+
+        // Keep live Beach Note rendering into insetTarget for main CRT screen_hero
+        if (water && shore && sheet) {
+          water.update(elapsed, dt);
+          shore.update(elapsed, dt, reducedMotion);
+          sheet.update(elapsed, dt, reducedMotion, shore.sampleWind);
+
+          const prevTarget = renderer.getRenderTarget();
+          renderer.setRenderTarget(insetTarget);
+          renderer.render(pondScene, insetCamera);
+          renderer.setRenderTarget(prevTarget);
+        }
+
         tvFinale.update(
           elapsed,
           dt,
@@ -453,17 +473,12 @@ export function createExperience(
       if (hit) {
         const handled = tvFinale.handleClick(hit);
         if (handled) {
-          if (hit.kind === 'screen' && hit.screenId === 'hero') {
-            callbacks.onTerminalFocus?.(true);
-          } else if (hit.kind === 'screen') {
+          if (hit.kind === 'screen') {
             callbacks.onPosterCycle?.();
-          } else if (hit.kind === 'key' || hit.kind === 'knob') {
+          } else if (hit.kind === 'knob') {
             callbacks.onKeyClick?.();
           }
         }
-      } else {
-        tvFinale.setTerminalFocus(false);
-        callbacks.onTerminalFocus?.(false);
       }
     }
   }
@@ -486,21 +501,6 @@ export function createExperience(
     },
     getSheetBlocks() {
       return sheet?.blocks ?? [];
-    },
-    setTerminalFocus(focused: boolean) {
-      tvFinale?.setTerminalFocus(focused);
-    },
-    typeChar(ch: string) {
-      tvFinale?.typeCharacter(ch);
-    },
-    backspace() {
-      tvFinale?.backspace();
-    },
-    submitCommand() {
-      return tvFinale?.submitCommand() ?? null;
-    },
-    getTerminalText() {
-      return tvFinale?.getTerminalText() ?? '';
     },
     cyclePosterOnScreen(id: ScreenId) {
       tvFinale?.handleClick({ kind: 'screen', screenId: id });
@@ -530,6 +530,7 @@ export function createExperience(
       koi?.dispose();
       sheet?.dispose();
       tvFinale?.dispose();
+      insetTarget.dispose();
       dracoLoader.dispose();
       for (const tex of disposableTextures) tex.dispose();
       if (bedBaked) renderer.dispose();

@@ -117,27 +117,29 @@ export function createKoiSchool(
     spotMask,
   );
 
-  const koiLakePos = worldToLakeU.mul(vec4(positionWorld, 1)).xy;
+  const worldXY = worldToLakeU.mul(vec4(positionWorld, 1)).xy;
+  const koiLakePos = vec2(worldXY.x, worldXY.y.negate()).mul(WATER_SCALE);
   const underCaustic = water.beneath(koiLakePos, { drift: float(1), touch: float(1) }).caustics;
   const depthFrac = clamp(depthU.div(Math.max(cfg.depth.deep, 0.05)), 0, 1);
   const causticBoost = underCaustic.mul(cfg.depth.caustics).mul(float(1).sub(depthFrac).mul(0.6).add(0.4));
 
-  const refrSamplePos = worldToLakeU.mul(modelWorldMatrix).mul(vec4(positionLocal, 1)).xy;
+  const refrWorld = worldToLakeU.mul(modelWorldMatrix).mul(vec4(positionLocal, 1)).xy;
+  const refrSamplePos = vec2(refrWorld.x, refrWorld.y.negate()).mul(WATER_SCALE);
   const bend2D = water.bend(refrSamplePos, { drift: float(cfg.refraction.drift), touch: float(cfg.refraction.touch) }).mul(depthU.mul(cfg.refraction.depth));
   const clampedBend = bend2D.div(length(bend2D).div(cfg.refraction.maxBend).add(1));
-  const dispLocal = worldToLakeU.mul(vec4(clampedBend, 0, 0)).xyz;
+  const dispLocal = worldToLakeU.mul(vec4(clampedBend.x, clampedBend.y.negate(), 0, 0)).xyz;
   const displacedPos = positionLocal.add(vec3(dispLocal.x, 0, dispLocal.z));
 
   const makeKoiMat = (isFin: boolean) => {
     const m = new MeshBasicNodeMaterial({
       side: isFin ? DoubleSide : FrontSide,
-      transparent: true,
-      depthWrite: false,
+      transparent: isFin,
+      depthWrite: !isFin,
     });
     const tone = isFin ? mix(baseTone, vec3(1), cfg.look.finLight) : baseTone;
     m.positionNode = displacedPos;
     m.colorNode = mix(tone.mul(causticBoost.add(1)), color('#01241a'), depthFrac.mul(cfg.depth.murk));
-    m.opacityNode = float(isFin ? cfg.look.fin : 1);
+    if (isFin) m.opacityNode = float(cfg.look.fin);
     return m;
   };
 
@@ -195,9 +197,8 @@ export function createKoiSchool(
   for (let i = 0; i < count; i++) {
     const holder = new Group();
     const rig = cloneSkeleton(koiGltf.scene);
-    rig.rotation.order = 'ZYX';
+    // Koi GLB has nose along +X and dorsal back along +Y; rotate +90 deg around X so dorsal back faces up (+Z) and belly faces down
     rig.rotation.x = Math.PI / 2;
-    rig.rotation.y = Math.PI / 2;
     holder.add(rig);
 
     const data = {
@@ -213,7 +214,7 @@ export function createKoiSchool(
         const isFin = String(obj.material?.name || '').toLowerCase().includes('fin');
         obj.material = isFin ? finMat : bodyMat;
         obj.userData.koi = data;
-        obj.renderOrder = -0.9;
+        obj.renderOrder = isFin ? -1.48 : -1.5;
         obj.frustumCulled = false;
       }
       if (SPINE_NAMES.includes(obj.name)) {
@@ -262,7 +263,7 @@ export function createKoiSchool(
   }
 
   const pointer = { x: 0, y: 0, on: false, idle: 0, speed: 0, hurry: 0 };
-  const bendAxis = new Vector3(0, 1, 0);
+  const bendAxis = new Vector3(0, 0, 1);
   const bendQuat = new Quaternion();
   const matTmp = new Matrix4();
   const quatTmp = new Quaternion();

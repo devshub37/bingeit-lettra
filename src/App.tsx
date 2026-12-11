@@ -29,7 +29,6 @@ export function App() {
   const [sheetBlocks, setSheetBlocks] = useState<NoteBlock[]>(BINGEIT_LAKE_NOTE);
 
   const [screenInfos, setScreenInfos] = useState<ScreenScreenInfo[]>([]);
-  const [terminalFocused, setTerminalFocused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [passModalOpen, setPassModalOpen] = useState(false);
 
@@ -51,14 +50,11 @@ export function App() {
       onScreenInfos: (infos) => setScreenInfos(infos),
       onVeilChange: (op) => setVeilOpacity(op),
       onHoverHit: (hit: TvHit | null) => {
-        if (!hit) setCursorMode('default');
-        else if (hit.kind === 'screen' && hit.screenId === 'hero') setCursorMode('text');
-        else setCursorMode('pointer');
+        setCursorMode(hit ? 'pointer' : 'default');
       },
       onPondClick: () => sound.playPondDrop(),
       onPosterCycle: () => sound.playTvStatic(),
       onKeyClick: () => sound.playKeyClack(),
-      onTerminalFocus: (focused) => setTerminalFocused(focused),
     });
 
     expRef.current = exp;
@@ -120,38 +116,6 @@ export function App() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Desktop keyboard typing directly into the main 3D CRT monitor when in TV section
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (progressJ < 2.2) return;
-      if (sheetEditing || passModalOpen) return;
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === 'Backspace') {
-        e.preventDefault();
-        expRef.current?.backspace();
-        soundRef.current?.playKeyClack();
-        return;
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const res = expRef.current?.submitCommand();
-        soundRef.current?.playKeyClack();
-        if (res === 'posters' || res === 'static') soundRef.current?.playTvStatic();
-        return;
-      }
-      if (e.key.length === 1 && /^[\x20-\x7E]$/.test(e.key)) {
-        expRef.current?.typeChar(e.key);
-        soundRef.current?.playKeyClack();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [progressJ, sheetEditing, passModalOpen]);
-
   function jumpToSection(targetId: string) {
     const el = document.getElementById(targetId);
     if (!el) return;
@@ -163,20 +127,6 @@ export function App() {
           ? absTop + el.offsetHeight * 0.56
           : absTop;
     window.scrollTo({ top: offset, behavior: 'smooth' });
-  }
-
-  function runQuickCommand(cmd: string) {
-    const exp = expRef.current;
-    if (!exp) return;
-    // Clear existing buffer cleanly by backspacing before typing command
-    const cur = exp.getTerminalText();
-    for (let i = 0; i < cur.length; i++) exp.backspace();
-    for (const ch of cmd) exp.typeChar(ch);
-    const res = exp.submitCommand();
-    soundRef.current?.playKeyClack();
-    if (res === 'posters' || res === 'static' || res === 'degauss') {
-      soundRef.current?.playTvStatic();
-    }
   }
 
   const activeChapter: 'pond' | 'note' | 'tv' | 'ending' =
@@ -240,29 +190,10 @@ export function App() {
         }}
       />
 
-      {/* Interactive TV Wall Hitboxes & Quick Controls */}
+      {/* Interactive TV Wall Movie Poster Hitboxes & Hover Tooltip */}
       <TvOverlay
         visible={progressJ >= TV_CONFIG.timing.monitorsFrom - 0.1 && progressJ < 2.98}
         screenInfos={screenInfos}
-        terminalFocused={terminalFocused}
-        onFocusTerminal={(focused) => {
-          setTerminalFocused(focused);
-          expRef.current?.setTerminalFocus(focused);
-        }}
-        onTypeChar={(ch) => {
-          expRef.current?.typeChar(ch);
-          soundRef.current?.playKeyClack();
-        }}
-        onBackspace={() => {
-          expRef.current?.backspace();
-          soundRef.current?.playKeyClack();
-        }}
-        onSubmitCommand={() => {
-          const res = expRef.current?.submitCommand();
-          soundRef.current?.playKeyClack();
-          if (res === 'posters' || res === 'static') soundRef.current?.playTvStatic();
-        }}
-        onRunQuickCommand={runQuickCommand}
         onCyclePoster={(id: ScreenId) => {
           expRef.current?.cyclePosterOnScreen(id);
         }}
@@ -314,10 +245,10 @@ export function App() {
           id="surfaces"
           ref={tvSecRef}
           className="story-chapter story-chapter--tv"
-          aria-label="TV Wall — bingeIT Terminal & Movie Posters"
+          aria-label="TV Wall — bingeIT Beach Note CRT & Movie Poster Reels"
         >
           <span className="sr-only">
-            Interactive bingeIT main CRT terminal with 4 surrounding CRT screens playing theatrical movie posters.
+            Main CRT displaying the interactive bingeIT Beach Note surrounded by 4 CRT screens playing movie posters.
           </span>
         </section>
 

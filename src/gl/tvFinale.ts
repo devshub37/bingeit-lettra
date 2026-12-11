@@ -12,6 +12,7 @@ import {
   Group,
   KeyframeTrack,
   LinearFilter,
+  Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
   MeshPhysicalMaterial,
@@ -54,9 +55,8 @@ import { PosterEntry, SCENE_COPY, SCREEN_POSTER_REELS, TV_CONFIG } from './confi
 export type ScreenId = 'hero' | 'a_surface' | 'give_words' | 'lettra' | 'any_angle';
 
 export interface TvHit {
-  kind: 'screen' | 'key' | 'knob';
+  kind: 'screen' | 'knob';
   screenId?: ScreenId;
-  code?: string;
   knobId?: 'hue' | 'tint';
 }
 
@@ -87,12 +87,6 @@ export interface TvFinaleHandle {
   hitTest(ndcX: number, ndcY: number): TvHit | null;
   handleClick(hit: TvHit): boolean;
   setHoveredScreen(id: ScreenId | null): void;
-  setTerminalFocus(focused: boolean): void;
-  typeCharacter(char: string): void;
-  backspace(): void;
-  submitCommand(): string | null;
-  getTerminalText(): string;
-  pressVirtualKey(code: string): void;
   getScreenInfos(viewportW: number, viewportH: number): ScreenScreenInfo[];
   dispose(): void;
 }
@@ -111,17 +105,6 @@ const KNOB_SPECS: Array<{ id: 'hue' | 'tint'; centre: [number, number]; radius: 
   { id: 'hue', centre: [0.3806, 0.2317], radius: 0.036, front: 0.4425 },
   { id: 'tint', centre: [0.3806, 0.1017], radius: 0.036, front: 0.4425 },
 ];
-
-const KEY_CODE_CHAR_MAP: Record<string, string> = {
-  Space: ' ',
-  Period: '.',
-  Comma: ',',
-  Slash: '/',
-  Minus: '-',
-  Equal: '=',
-  Semicolon: ';',
-  Quote: "'",
-};
 
 function stripSuffix(name: string): string {
   // Three's GLTFLoader strips dots via PropertyBinding.sanitizeNodeName (e.g. tv_hero.001 -> tv_hero001)
@@ -149,7 +132,6 @@ function isValidTrack(track: KeyframeTrack): ParsedTrack | null {
   const times = track.times;
   if (!times.length) return null;
 
-  // Use Three's native interpolant so both LINEAR and glTF CUBICSPLINE tracks evaluate properly
   const interpolant = (track as any).createInterpolant() as { evaluate(t: number): ArrayLike<number> };
   const t0 = times[0];
   const t1 = times[times.length - 1];
@@ -168,7 +150,6 @@ function isValidTrack(track: KeyframeTrack): ParsedTrack | null {
     samples.push(val);
   }
 
-  // Only keep tracks that actually animate over the clip so resting props stay intact
   let moves = false;
   for (let s = 1; s < samples.length && !moves; s++) {
     for (let c = 0; c < stride; c++) {
@@ -269,263 +250,6 @@ function splitRotaryKnob(
   return knobMesh;
 }
 
-class HeroTerminalCanvas {
-  readonly canvas: HTMLCanvasElement;
-  readonly texture: CanvasTexture;
-  private ctx: CanvasRenderingContext2D;
-  private inputBuffer = '';
-  private outputLines: string[] = [
-    'NETFLIX · PRIME · DISNEY+ · HOTSTAR',
-    'DEC 1–15 PASS · ₹0 / 15 DAYS · 3 DEVICES',
-    'TYPE "help" OR SCROLL BELOW TO CLAIM PASS',
-  ];
-  private dirty = true;
-  private lastCaretOn = true;
-  private focused = false;
-
-  constructor() {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = 1024;
-    this.canvas.height = 916;
-    const ctx = this.canvas.getContext('2d')!;
-    this.ctx = ctx;
-
-    this.texture = new CanvasTexture(this.canvas);
-    this.texture.colorSpace = SRGBColorSpace;
-    this.texture.minFilter = LinearFilter;
-    this.texture.magFilter = LinearFilter;
-    this.texture.generateMipmaps = false;
-  }
-
-  setFocused(focused: boolean): void {
-    if (this.focused !== focused) {
-      this.focused = focused;
-      this.dirty = true;
-    }
-  }
-
-  getText(): string {
-    return this.inputBuffer;
-  }
-
-  pushChar(ch: string): void {
-    if (this.inputBuffer.length >= 34) return;
-    this.inputBuffer += ch;
-    this.dirty = true;
-  }
-
-  backspace(): void {
-    if (!this.inputBuffer.length) return;
-    this.inputBuffer = this.inputBuffer.slice(0, -1);
-    this.dirty = true;
-  }
-
-  submit(): string | null {
-    const raw = this.inputBuffer.trim();
-    const cmd = raw.toLowerCase();
-    this.inputBuffer = '';
-    this.dirty = true;
-
-    if (!raw) return null;
-
-    if (cmd === 'clear' || cmd === 'cls') {
-      this.outputLines = ['TERMINAL CLEARED · TYPE "help"'];
-      return 'clear';
-    }
-    if (cmd === 'help' || cmd === '?') {
-      this.outputLines = [
-        'CMDS: help | platforms | pass | posters',
-        'FX  : degauss | static | clear',
-      ];
-      return 'help';
-    }
-    if (cmd === 'platforms' || cmd === 'apps') {
-      this.outputLines = [
-        'UNIFIED: NETFLIX · PRIME VIDEO',
-        '       : DISNEY+ · JIOHOTSTAR · 4K HDR',
-        'CLIENTS: MACOS · WINDOWS · ANDROID APK',
-      ];
-      return 'platforms';
-    }
-    if (cmd === 'pass' || cmd === 'free' || cmd === 'price') {
-      this.outputLines = [
-        '15-DAY LAUNCH PASS · DEC 1–15, 2026',
-        'PRICE: ₹0 LAUNCH SPECIAL · ZERO ADS',
-        'INVITE FRIENDS FOR +7D PER UPGRADE',
-      ];
-      return 'pass';
-    }
-    if (cmd === 'posters' || cmd === 'next' || cmd === 'play') {
-      this.outputLines = ['CYCLED ALL 4 MOVIE POSTER SCREENS.'];
-      return 'posters';
-    }
-    if (cmd === 'degauss') {
-      this.outputLines = ['DEGAUSS COIL FIRED ACROSS TUBE STACK.'];
-      return 'degauss';
-    }
-    if (cmd === 'static') {
-      this.outputLines = ['TUNER STATIC BURST DISPATCHED.'];
-      return 'static';
-    }
-
-    this.outputLines = [
-      `> ${raw}`,
-      'STREAMING QUEUED IN BINGEIT ENGINE · TRY "help"',
-    ];
-    return cmd;
-  }
-
-  appendMessage(line: string): void {
-    this.outputLines = [...this.outputLines.slice(-2), line];
-    this.dirty = true;
-  }
-
-  update(time: number): void {
-    const caretOn = Math.floor(time * 2.1) % 2 === 0;
-    if (!this.dirty && caretOn === this.lastCaretOn) return;
-    this.lastCaretOn = caretOn;
-    this.dirty = false;
-    this.draw(caretOn);
-    this.texture.needsUpdate = true;
-  }
-
-  private drawBrandIcon(x: number, y: number, size: number): void {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(x, y);
-    const s = size / 24;
-    ctx.scale(s, s);
-    ctx.shadowColor = 'rgba(217, 174, 128, 0.9)';
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = '#D9AE80';
-    // Outer square frame
-    ctx.fillRect(2, 2, 20, 2.2);
-    ctx.fillRect(2, 19.8, 20, 2.2);
-    ctx.fillRect(2, 2, 2.2, 20);
-    ctx.fillRect(19.8, 2, 2.2, 20);
-    // Projector circle & beam / play diamond
-    ctx.beginPath();
-    ctx.arc(12, 12, 5.2, 0, Math.PI * 2);
-    ctx.fillStyle = '#FAF0E0';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(10.2, 9.2);
-    ctx.lineTo(15.6, 12);
-    ctx.lineTo(10.2, 14.8);
-    ctx.closePath();
-    ctx.fillStyle = '#070605';
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private draw(caretOn: boolean): void {
-    const ctx = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-
-    // Deep CRT phosphor black background with warm center bloom
-    ctx.fillStyle = '#040404';
-    ctx.fillRect(0, 0, w, h);
-
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.44, 24, w * 0.5, h * 0.48, w * 0.62);
-    grad.addColorStop(0, 'rgba(217, 174, 128, 0.14)');
-    grad.addColorStop(0.55, 'rgba(130, 88, 44, 0.05)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle bezel guide frame
-    ctx.strokeStyle = 'rgba(217, 174, 128, 0.22)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(48, 48, w - 96, h - 96);
-
-    // Top status bar with BingeIt BrandMark icon
-    this.drawBrandIcon(84, 80, 52);
-
-    ctx.font = '700 22px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#D9AE80';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('BINGEIT // NATIVE TERMINAL', 156, 98);
-
-    ctx.font = '500 18px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(250, 240, 224, 0.68)';
-    ctx.fillText('CH-01 · MAC / WIN / ANDROID', 156, 128);
-
-    // Live pill right
-    ctx.fillStyle = 'rgba(52, 211, 153, 0.16)';
-    ctx.fillRect(w - 280, 84, 196, 40);
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
-    ctx.strokeRect(w - 280, 84, 196, 40);
-    ctx.fillStyle = '#34D399';
-    ctx.beginPath();
-    ctx.arc(w - 254, 104, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.font = '700 18px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillText('DEC 1–15 LIVE', w - 238, 105);
-
-    // Hero BingeIt Wordmark inside CRT
-    ctx.save();
-    ctx.shadowColor = 'rgba(255, 237, 210, 0.72)';
-    ctx.shadowBlur = 24;
-    ctx.fillStyle = '#FFEDD2';
-    ctx.font = '900 118px "Aspekta", -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText('bingeIT', 84, 315);
-    ctx.restore();
-
-    ctx.font = '600 32px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = '#D9AE80';
-    ctx.fillText('Cinema, unbound.', 88, 376);
-
-    ctx.font = '400 24px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(250, 240, 224, 0.78)';
-    ctx.fillText('Every catalog. One clean native app.', 88, 422);
-
-    // Horizontal rule
-    ctx.fillStyle = 'rgba(217, 174, 128, 0.28)';
-    ctx.fillRect(88, 462, w - 176, 2);
-
-    // Output lines
-    ctx.font = '500 24px "JetBrains Mono", ui-monospace, monospace';
-    this.outputLines.slice(-4).forEach((line, idx) => {
-      ctx.fillStyle = idx === 0 ? '#FAF0E0' : 'rgba(250, 240, 224, 0.78)';
-      ctx.fillText(line, 88, 520 + idx * 46);
-    });
-
-    // Interactive prompt box at bottom
-    const promptY = 740;
-    ctx.fillStyle = this.focused ? 'rgba(217, 174, 128, 0.14)' : 'rgba(255, 255, 255, 0.04)';
-    ctx.fillRect(84, promptY - 46, w - 168, 88);
-    ctx.strokeStyle = this.focused ? 'rgba(217, 174, 128, 0.85)' : 'rgba(217, 174, 128, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(84, promptY - 46, w - 168, 88);
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(255, 237, 210, 0.85)';
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = '#FFEDD2';
-    ctx.font = '700 34px "JetBrains Mono", ui-monospace, monospace';
-    ctx.textBaseline = 'middle';
-    const prefix = '> ';
-    const promptText = prefix + this.inputBuffer;
-    ctx.fillText(promptText, 112, promptY - 2);
-    if (caretOn) {
-      const m = ctx.measureText(promptText);
-      ctx.fillStyle = '#D9AE80';
-      ctx.fillRect(116 + m.width, promptY - 20, 18, 36);
-    }
-    ctx.restore();
-
-    ctx.font = '500 18px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(217, 174, 128, 0.72)';
-    ctx.fillText('CLICK TO TYPE · PRESS ENTER FOR COMMANDS · CLICK KEYS ON DESK', 88, 834);
-  }
-
-  dispose(): void {
-    this.texture.dispose();
-  }
-}
-
 class PosterReelCanvas {
   readonly screenId: ScreenId;
   readonly posters: PosterEntry[];
@@ -589,7 +313,6 @@ class PosterReelCanvas {
       this.switchAt = time;
     }
 
-    // Throttle redraw to ~24 fps when active so CRT stays silky without hogging GPU uploads
     if (!force && time - this.lastDraw < 1 / 24) return;
     this.lastDraw = time;
 
@@ -609,7 +332,6 @@ class PosterReelCanvas {
     const scale = Math.max(w / iw, h / ih) * zoom;
     const dw = iw * scale;
     const dh = ih * scale;
-    // Favor upper-middle crop so movie titles & lead faces stay cleanly framed
     const dx = (w - dw) * 0.5 + panX;
     const dy = (h - dh) * 0.24;
 
@@ -640,7 +362,6 @@ class PosterReelCanvas {
       const panX = Math.sin(time * 0.45 + this.phaseOffset) * 5;
       this.drawCoverImage(currImg, fade, zoom, panX);
     } else {
-      // Fallback theatrical gradient while image decodes
       const g = ctx.createLinearGradient(0, 0, w, h);
       g.addColorStop(0, '#1e1610');
       g.addColorStop(1, '#09090b');
@@ -648,7 +369,6 @@ class PosterReelCanvas {
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Bottom cinematic gradient for legible title & badge
     const scrim = ctx.createLinearGradient(0, h * 0.44, 0, h);
     scrim.addColorStop(0, 'rgba(5, 5, 6, 0)');
     scrim.addColorStop(0.58, 'rgba(5, 5, 6, 0.72)');
@@ -656,7 +376,6 @@ class PosterReelCanvas {
     ctx.fillStyle = scrim;
     ctx.fillRect(0, h * 0.44, w, h * 0.56);
 
-    // Top platform + bingeIT tag
     ctx.fillStyle = 'rgba(8, 8, 9, 0.72)';
     ctx.fillRect(18, 16, 128, 30);
     ctx.strokeStyle = 'rgba(217, 174, 128, 0.55)';
@@ -671,7 +390,6 @@ class PosterReelCanvas {
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.fillText('bingeIT', w - 82, 32);
 
-    // Movie Title + Rating at bottom
     ctx.fillStyle = '#FAF0E0';
     ctx.font = '800 30px "Aspekta", -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textBaseline = 'alphabetic';
@@ -681,7 +399,6 @@ class PosterReelCanvas {
     ctx.font = '600 16px "JetBrains Mono", monospace';
     ctx.fillText(`${curr.year}  ·  ${curr.rating}  ·  HD`, 22, h - 22);
 
-    // Progress dots on bottom right
     const n = this.posters.length;
     for (let i = 0; i < n; i++) {
       ctx.fillStyle = i === this.index ? '#FAF0E0' : 'rgba(255,255,255,0.28)';
@@ -694,7 +411,7 @@ class PosterReelCanvas {
   }
 }
 
-export function createTvFinale(): TvFinaleHandle {
+export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
   const scene = new Scene();
   scene.background = new Color('#090b0b');
   scene.fog = new FogExp2(TV_CONFIG.fog.color, 0.042);
@@ -705,7 +422,6 @@ export function createTvFinale(): TvFinaleHandle {
   const stageGroup = new Group();
   scene.add(stageGroup);
 
-  // Warm studio lamps & ambient room light matching Lettra's cozy CRT nook
   const ambient = new AmbientLight('#fff1e0', 0.48);
   const keyLight = new DirectionalLight('#ffe2ba', 1.85);
   keyLight.position.set(3.2, 5.4, 4.6);
@@ -717,30 +433,29 @@ export function createTvFinale(): TvFinaleHandle {
   lampRight.position.set(2.8, 1.5, -0.2);
   scene.add(ambient, keyLight, rimLight, lampLeft, lampRight);
 
-  const heroTerminal = new HeroTerminalCanvas();
   const posterReels = new Map<ScreenId, PosterReelCanvas>();
   SECONDARY_SCREENS.forEach((id, idx) => {
     posterReels.set(id, new PosterReelCanvas(id, SCREEN_POSTER_REELS[id], idx * 1.15));
   });
 
-  // Shared CRT shader uniforms & per-screen uniforms
   const uTime = uniform(0);
+  const uCrtStrength = uniform(1);
+
   const screenBindings = new Map<
     ScreenId,
     {
       mesh: Mesh;
       uHover: any;
       uStatic: any;
-      uDegauss: any;
       uHue: any;
       uSat: any;
       cornersLocal: Vector3[];
+      localCenter: Vector3;
+      localSize: Vector3;
       staticUntil: number;
-      degaussUntil: number;
     }
   >();
 
-  const keyMeshes = new Map<string, { mesh: Mesh; baseZ: number; pressOffset: number }>();
   const knobMeshes = new Map<'hue' | 'tint', { mesh: Mesh; angle: number }>();
   let hoveredId: ScreenId | null = null;
   let hueAngle = 0;
@@ -761,6 +476,17 @@ export function createTvFinale(): TvFinaleHandle {
   const _proj = new Vector3();
   const _smoothPointer = new Vector2(0, 0);
 
+  // Pullback camera scratch objects for smooth zoom-out from the Beach Note inside main CRT
+  const _heroCenterW = new Vector3();
+  const _heroNormalW = new Vector3();
+  const _heroUpW = new Vector3();
+  const _closeCamPos = new Vector3();
+  const _closeCamQuat = new Quaternion();
+  const _closeLookMat = new Matrix4();
+  const _destCamPos = new Vector3();
+  const _destCamQuat = new Quaternion();
+  const _heroQuat = new Quaternion();
+
   let loaded = false;
   let disposed = false;
 
@@ -779,7 +505,6 @@ export function createTvFinale(): TvFinaleHandle {
 
     const root = gltf.scene;
 
-    // Shift TV stack down by TABLE maxY so desk support surface sits at y = 0
     root.updateMatrixWorld(true);
     let tableMaxY = 0;
     root.traverse((obj) => {
@@ -793,7 +518,6 @@ export function createTvFinale(): TvFinaleHandle {
 
     stageGroup.add(root);
 
-    // Index all named objects (supporting both raw GLTF and GLTFLoader-sanitized names)
     const objectLookup = new Map<string, Object3D>();
     root.traverse((obj) => {
       if (obj.name) {
@@ -821,7 +545,6 @@ export function createTvFinale(): TvFinaleHandle {
     }
     flyTracks = Array.from(clipTargets.values());
 
-    // Find camera node + wall + screens + keyboard keys + split knobs
     const knobParents: Mesh[] = [];
 
     root.traverse((obj) => {
@@ -832,7 +555,6 @@ export function createTvFinale(): TvFinaleHandle {
 
       if (!(obj instanceof Mesh)) return;
 
-      // Convert Lettra's baked emissive materials into clean lit/unlit node materials
       if (obj.material instanceof MeshStandardMaterial) {
         const stdMat = obj.material;
         if (stdMat.emissiveMap && (stdMat.name.startsWith('baked:') || !stdMat.map)) {
@@ -852,23 +574,12 @@ export function createTvFinale(): TvFinaleHandle {
         knobParents.push(obj);
       }
 
-      // Keyboard keys (keyboard_right_key_KeyA etc.)
-      const keyMatch = base.match(/^keyboard_right_key_(.+)$/);
-      if (keyMatch) {
-        keyMeshes.set(keyMatch[1], {
-          mesh: obj,
-          baseZ: obj.position.z,
-          pressOffset: 0,
-        });
-      }
-
-      // CRT glass overlays
       const glassMatch = base.match(/^screen_glass_(.+)$/);
       if (glassMatch) {
         obj.material = new MeshPhysicalMaterial({
           color: new Color('#0e1112'),
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.22,
           roughness: 0.08,
           metalness: 0.1,
           reflectivity: 0.9,
@@ -876,7 +587,6 @@ export function createTvFinale(): TvFinaleHandle {
         });
       }
 
-      // CRT Screens (hero terminal + 4 movie poster reels)
       const screenMatch = base.match(/^screen_(?!glass_)(.+)$/);
       if (screenMatch) {
         const rawKey = screenMatch[1];
@@ -886,49 +596,53 @@ export function createTvFinale(): TvFinaleHandle {
         buildPlanarScreenUVs(obj.geometry);
         obj.geometry.computeBoundingBox();
         const bb = obj.geometry.boundingBox!;
+        const localCenter = bb.getCenter(new Vector3());
+        const localSize = bb.getSize(new Vector3());
         const zAvg = (bb.min.z + bb.max.z) * 0.5;
         const cornersLocal = [
-          new Vector3(bb.min.x, bb.max.y, zAvg), // top-left
-          new Vector3(bb.max.x, bb.max.y, zAvg), // top-right
-          new Vector3(bb.max.x, bb.min.y, zAvg), // bottom-right
-          new Vector3(bb.min.x, bb.min.y, zAvg), // bottom-left
+          new Vector3(bb.min.x, bb.max.y, zAvg),
+          new Vector3(bb.max.x, bb.max.y, zAvg),
+          new Vector3(bb.max.x, bb.min.y, zAvg),
+          new Vector3(bb.min.x, bb.min.y, zAvg),
         ];
 
-        const srcTex =
-          screenId === 'hero'
-            ? heroTerminal.texture
-            : posterReels.get(screenId)!.texture;
+        const isHero = screenId === 'hero';
+        const srcTex = isHero
+          ? insetBeachNoteTex
+          : posterReels.get(screenId)!.texture;
 
         const uHover = uniform(0);
         const uStatic = uniform(0);
-        const uDegauss = uniform(0);
         const uHue = uniform(0);
         const uSat = uniform(1);
 
-        // Build CRT barrel distortion + scanline + rolling band + vignette + static TSL node
+        // Gently blend CRT curvature, vignette, and scanlines in as camera zooms out from fullscreen Beach Note
+        const crtMask = isHero ? uCrtStrength : float(1);
         const screenUv = uv();
         const centered = screenUv.sub(0.5);
         const r2 = dot(centered, centered);
-        const distUv = centered.mul(float(1).add(r2.mul(TV_CONFIG.filter.distortion))).add(0.5);
+        const distUv = centered.mul(float(1).add(r2.mul(TV_CONFIG.filter.distortion).mul(crtMask))).add(0.5);
 
-        // Edge clamp mask outside curved glass border
         const edgeMaskX = smoothstep(0.0, 0.025, distUv.x).mul(smoothstep(1.0, 0.975, distUv.x));
         const edgeMaskY = smoothstep(0.0, 0.025, distUv.y).mul(smoothstep(1.0, 0.975, distUv.y));
-        const borderMask = edgeMaskX.mul(edgeMaskY);
+        const borderMask = mix(float(1), edgeMaskX.mul(edgeMaskY), crtMask);
 
-        const baseSample = texture(srcTex, clamp(distUv, 0.002, 0.998)).rgb;
+        // Flip RenderTarget Y vertically for WebGPU live inset while keeping CanvasTextures right-side up
+        const orientedUv = isHero ? vec2(distUv.x, float(1).sub(distUv.y)) : distUv;
+        const sampleUv = clamp(orientedUv, 0.002, 0.998);
+        const baseSample = texture(srcTex, sampleUv).rgb;
 
-        // Horizontal CRT scanlines & subtle rolling refresh bar
         const scan = sin(distUv.y.mul(TV_CONFIG.filter.scanlineCount * Math.PI * 2))
           .mul(0.5)
           .add(0.5)
-          .mul(TV_CONFIG.filter.scanlineStrength);
+          .mul(TV_CONFIG.filter.scanlineStrength)
+          .mul(crtMask);
         const bandPos = fract(distUv.y.sub(uTime.mul(TV_CONFIG.filter.bandSpeed)));
         const band = smoothstep(0.0, TV_CONFIG.filter.bandWidth * 0.5, bandPos)
           .mul(smoothstep(TV_CONFIG.filter.bandWidth, TV_CONFIG.filter.bandWidth * 0.5, bandPos))
-          .mul(TV_CONFIG.filter.bandStrength);
+          .mul(TV_CONFIG.filter.bandStrength)
+          .mul(crtMask);
 
-        // Static noise snow burst on channel switches
         const snowSeed = dot(
           vec2(
             mod(distUv.x.mul(160).add(uTime.mul(37)), 97),
@@ -938,31 +652,19 @@ export function createTvFinale(): TvFinaleHandle {
         );
         const snow = fract(sin(snowSeed).mul(43758.5453));
 
-        // Degauss chromatic ripple wave
-        const degaussRing = sin(length(centered).mul(26).sub(uTime.mul(18)))
-          .mul(0.5)
-          .add(0.5)
-          .mul(uDegauss);
-        const degaussTint = vec3(
-          sin(uTime.mul(11).add(distUv.x.mul(6))).mul(0.5).add(0.5),
-          sin(uTime.mul(11).add(distUv.x.mul(6).add(2.1))).mul(0.5).add(0.5),
-          sin(uTime.mul(11).add(distUv.x.mul(6).add(4.2))).mul(0.5).add(0.5),
-        );
-
-        // Optional knob saturation & phosphor warm shift
         const luma = dot(baseSample, vec3(0.299, 0.587, 0.114));
         const graded = mix(vec3(luma), baseSample, uSat).mul(
           mix(vec3(1, 1, 1), vec3(1.06, 0.92, 0.78), abs(sin(uHue))),
         );
 
-        const vig = clamp(float(1).sub(r2.mul(TV_CONFIG.filter.vignette)), 0.36, 1.0);
+        const vig = clamp(float(1).sub(r2.mul(TV_CONFIG.filter.vignette).mul(crtMask)), 0.38, 1.0);
         const hoverGain = float(1).add(uHover.mul(TV_CONFIG.monitor.brighten));
         const scanMod = float(1).sub(scan).sub(band);
 
         const crtColor = mix(
-          graded.mul(scanMod).mul(vig).mul(hoverGain).add(degaussTint.mul(degaussRing).mul(0.45)),
+          graded.mul(scanMod).mul(vig).mul(hoverGain),
           vec3(snow).mul(vec3(0.95, 0.88, 0.75)),
-          clamp(uStatic.add(0.015), 0, 1),
+          clamp(uStatic.add(float(0.015).mul(crtMask)), 0, 1),
         ).mul(borderMask);
 
         const crtMat = new MeshBasicNodeMaterial();
@@ -977,17 +679,16 @@ export function createTvFinale(): TvFinaleHandle {
           mesh: obj,
           uHover,
           uStatic,
-          uDegauss,
           uHue,
           uSat,
           cornersLocal,
+          localCenter,
+          localSize,
           staticUntil: 0,
-          degaussUntil: 0,
         });
       }
     });
 
-    // Split physical knobs on main hero TV so they spin interactively
     for (const parentBody of knobParents) {
       for (const spec of KNOB_SPECS) {
         const knob = splitRotaryKnob(parentBody, spec);
@@ -998,7 +699,6 @@ export function createTvFinale(): TvFinaleHandle {
       }
     }
 
-    // Wall MSDF heading ("Now press\nplay.") mounted on the desk wall
     const loaderRes = await fetch('/fonts/roboto-serif-500.webp');
     const blob = await loaderRes.blob();
     const bitmap = await createImageBitmap(blob);
@@ -1023,22 +723,18 @@ export function createTvFinale(): TvFinaleHandle {
       });
       (textH.mesh.material as any).side = DoubleSide;
       headingHandle = textH;
-      // Place centered cleanly above all stacked TVs on WALL (WALL world z = -1.475)
       textH.mesh.position.set(-0.2, 3.08, -1.39);
       textH.mesh.scale.setScalar(0.76);
       textH.mesh.renderOrder = 2;
       stageGroup.add(textH.mesh);
     }
 
-    // Set initial clip state to airborne start and force-draw poster canvases once ready
     applyFlyProgress(0);
-    heroTerminal.update(0);
     for (const reel of posterReels.values()) reel.update(0, true);
     loaded = true;
   })();
 
   function applyFlyProgress(uFly: number): void {
-    // Evaluate clip at t = uFly * flyClipDuration (t=0 is airborne entry, t=2.5 is seated on desk)
     const clipTime = Math.min(Math.max(uFly, 0), 1) * flyClipDuration;
     for (const binding of flyTracks) {
       for (const tr of binding.tracks) {
@@ -1069,26 +765,61 @@ export function createTvFinale(): TvFinaleHandle {
 
     if (!loaded) return;
 
-    // 1. Animate desk & TV fly-in from deskFlyIn.from (1.95) -> deskFlyIn.until (2.68)
+    // 1. Animate surrounding TVs, lamps, keyboard, and hero TV into desk pose across [deskFlyIn.from .. deskFlyIn.until]
     const { from, until } = TV_CONFIG.deskFlyIn;
     const rawU = Math.min(Math.max((progressJ - from) / Math.max(until - from, 0.01), 0), 1);
     const easedU = reducedMotion ? 1 : 1 - Math.pow(1 - rawU, 2.15);
     applyFlyProgress(easedU);
 
-    // 2. Align WebGL camera smoothly with Finale camera + pointer parallax sway
+    // 2. Destination camera on desk
     if (glCameraNode) {
-      glCameraNode.getWorldPosition(camera.position);
-      glCameraNode.getWorldQuaternion(camera.quaternion);
+      glCameraNode.getWorldPosition(_destCamPos);
+      glCameraNode.getWorldQuaternion(_destCamQuat);
+    } else {
+      _destCamPos.set(-0.27, 0.68, 7.87);
+      _destCamQuat.identity();
     }
 
-    // Exit tilt & drift when scrolling past tvLanded towards BingeIt's Pricing/Footer ending
+    const narrowBoost = camera.aspect < 0.85 ? (0.85 - camera.aspect) * 38 : 0;
     const exitT = Math.min(Math.max((progressJ - TV_CONFIG.pullback.exitAt) / 0.45, 0), 1);
+
+    // 3. Smooth zoom-out FROM inside screen_hero (Beach Note) OUT to wide desk shot!
+    const pullRaw = Math.min(Math.max((progressJ - 1.9) / (TV_CONFIG.deskFlyIn.until - 1.9), 0), 1);
+    const pullSmooth = reducedMotion ? 1 : pullRaw * pullRaw * (3 - 2 * pullRaw);
+    uCrtStrength.value = 0.22 + 0.78 * pullSmooth;
+
+    const heroBinding = screenBindings.get('hero');
+    if (heroBinding && pullSmooth < 0.999) {
+      const hm = heroBinding.mesh;
+      hm.updateWorldMatrix(true, false);
+      _heroCenterW.copy(heroBinding.localCenter).applyMatrix4(hm.matrixWorld);
+      hm.getWorldQuaternion(_heroQuat);
+      _heroNormalW.set(0, 0, 1).applyQuaternion(_heroQuat).normalize();
+      _heroUpW.set(0, 1, 0).applyQuaternion(_heroQuat).normalize();
+
+      const worldScale = hm.getWorldScale(_proj);
+      const wSpan = heroBinding.localSize.x * worldScale.x;
+      const hSpan = heroBinding.localSize.y * worldScale.y;
+      const tanHalfFov = Math.tan((34 * Math.PI) / 360);
+      const fitDist = Math.min(hSpan, wSpan / camera.aspect) / (2 * tanHalfFov) * 0.92;
+
+      _closeCamPos.copy(_heroCenterW).addScaledVector(_heroNormalW, fitDist);
+      _closeLookMat.lookAt(_closeCamPos, _heroCenterW, _heroUpW);
+      _closeCamQuat.setFromRotationMatrix(_closeLookMat);
+
+      camera.position.lerpVectors(_closeCamPos, _destCamPos, pullSmooth);
+      camera.quaternion.slerpQuaternions(_closeCamQuat, _destCamQuat, pullSmooth);
+    } else {
+      camera.position.copy(_destCamPos);
+      camera.quaternion.copy(_destCamQuat);
+    }
+
     if (exitT > 0 && !reducedMotion) {
       camera.position.z += exitT * 1.15;
       camera.position.y += exitT * 0.55;
     }
 
-    // Subtle pointer sway after desk lands
+    // Subtle pointer sway after desk settles
     if (!reducedMotion && pointerNdc) {
       _smoothPointer.x += (pointerNdc.x - _smoothPointer.x) * Math.min(1, dt * 6);
       _smoothPointer.y += (pointerNdc.y - _smoothPointer.y) * Math.min(1, dt * 6);
@@ -1096,7 +827,7 @@ export function createTvFinale(): TvFinaleHandle {
       _smoothPointer.lerp({ x: 0, y: 0 } as Vector2, Math.min(1, dt * 4));
     }
 
-    const swayAmp = rawU * TV_CONFIG.pointer.cameraSway * 5.2 * (1 - exitT * 0.7);
+    const swayAmp = pullSmooth * TV_CONFIG.pointer.cameraSway * 5.2 * (1 - exitT * 0.7);
     if (swayAmp > 1e-4) {
       _right.set(1, 0, 0).applyQuaternion(camera.quaternion);
       _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -1107,16 +838,14 @@ export function createTvFinale(): TvFinaleHandle {
       camera.lookAt(_swayVec);
     }
 
-    // Responsively widen FOV slightly on portrait phones so all 5 CRTs stay comfortably inside frame
-    const narrowBoost = camera.aspect < 0.85 ? (0.85 - camera.aspect) * 38 : 0;
-    const targetFov = 34 + narrowBoost + exitT * 5;
+    const targetFov = 34 + narrowBoost * pullSmooth + exitT * 5;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
     }
     camera.updateMatrixWorld(true);
 
-    // 3. Fade in wall MSDF heading ("Now press\nplay.") & fit cleanly above TVs
+    // 4. Wall MSDF heading ("Now press play.")
     if (headingHandle) {
       const hAlpha = Math.min(
         Math.max((progressJ - (TV_CONFIG.timing.headingAt - 0.35)) / 0.35, 0),
@@ -1127,51 +856,27 @@ export function createTvFinale(): TvFinaleHandle {
       headingHandle.uniforms.opacity.value = 0.88 * hAlpha;
     }
 
-    // 4. Update hero terminal canvas + 4 movie poster reels when visible
-    const monitorsVisible = progressJ >= TV_CONFIG.timing.monitorsFrom - 0.65;
-    if (monitorsVisible) {
-      heroTerminal.update(time);
+    // 5. Update the 4 secondary movie poster CRTs
+    if (progressJ >= TV_CONFIG.timing.monitorsFrom - 0.65) {
       for (const reel of posterReels.values()) {
         reel.update(time, reducedMotion);
       }
     }
 
-    // 5. Animate hover highlight, static burst, degauss wave & knob color shifts
+    // 6. Animate hover highlight, static burst & rotary knob adjustments
     for (const [id, b] of screenBindings.entries()) {
-      const targetHover = hoveredId === id ? 1 : 0;
+      const targetHover = id !== 'hero' && hoveredId === id ? 1 : 0;
       b.uHover.value += (targetHover - b.uHover.value) * Math.min(1, dt * 10);
       const staticActive = time < b.staticUntil ? (b.staticUntil - time) / 0.24 : 0;
       b.uStatic.value = Math.min(Math.max(staticActive, 0), 1);
-      const degaussActive = time < b.degaussUntil ? (b.degaussUntil - time) / 0.9 : 0;
-      b.uDegauss.value = Math.min(Math.max(degaussActive, 0), 1);
       b.uHue.value = hueAngle;
       b.uSat.value = tintSaturation;
     }
-
-    // 6. Spring physical pressed 3D keyboard keys back up
-    for (const k of keyMeshes.values()) {
-      if (k.pressOffset > 0.0001) {
-        k.pressOffset = Math.max(0, k.pressOffset - dt * 0.045);
-        k.mesh.position.z = k.baseZ - k.pressOffset;
-      }
-    }
   }
 
-  function triggerStatic(id?: ScreenId, duration = 0.24): void {
-    const now = uTime.value;
-    if (id) {
-      const b = screenBindings.get(id);
-      if (b) b.staticUntil = now + duration;
-    } else {
-      for (const b of screenBindings.values()) b.staticUntil = now + duration;
-    }
-  }
-
-  function triggerDegauss(): void {
-    const now = uTime.value;
-    for (const b of screenBindings.values()) {
-      b.degaussUntil = now + 0.9;
-    }
+  function triggerStatic(id: ScreenId, duration = 0.24): void {
+    const b = screenBindings.get(id);
+    if (b) b.staticUntil = uTime.value + duration;
   }
 
   function hitTest(ndcX: number, ndcY: number): TvHit | null {
@@ -1180,8 +885,9 @@ export function createTvFinale(): TvFinaleHandle {
     raycaster.setFromCamera(_ndc, camera);
 
     const targets: Object3D[] = [];
-    for (const b of screenBindings.values()) targets.push(b.mesh);
-    for (const k of keyMeshes.values()) targets.push(k.mesh);
+    for (const [id, b] of screenBindings.entries()) {
+      if (id !== 'hero') targets.push(b.mesh);
+    }
     for (const kb of knobMeshes.values()) targets.push(kb.mesh);
 
     const hits = raycaster.intersectObjects(targets, false);
@@ -1194,28 +900,11 @@ export function createTvFinale(): TvFinaleHandle {
     if (first.userData.knobId) {
       return { kind: 'knob', knobId: first.userData.knobId as 'hue' | 'tint' };
     }
-    for (const [code, entry] of keyMeshes.entries()) {
-      if (entry.mesh === first) {
-        return { kind: 'key', code };
-      }
-    }
     return null;
   }
 
-  function pressVirtualKey(code: string): void {
-    const k = keyMeshes.get(code);
-    if (k) {
-      k.pressOffset = 0.007;
-      k.mesh.position.z = k.baseZ - 0.007;
-    }
-  }
-
   function handleClick(hit: TvHit): boolean {
-    if (hit.kind === 'screen' && hit.screenId) {
-      if (hit.screenId === 'hero') {
-        setTerminalFocus(true);
-        return true;
-      }
+    if (hit.kind === 'screen' && hit.screenId && hit.screenId !== 'hero') {
       const reel = posterReels.get(hit.screenId);
       if (reel) {
         reel.advancePoster(uTime.value);
@@ -1232,26 +921,8 @@ export function createTvFinale(): TvFinaleHandle {
       }
       if (hit.knobId === 'hue') {
         hueAngle += 0.6;
-        heroTerminal.appendMessage(`PHOSPHOR HUE: ${Math.round((hueAngle * 57.3) % 360)}°`);
       } else {
         tintSaturation = tintSaturation > 1.2 ? 0.55 : tintSaturation + 0.35;
-        heroTerminal.appendMessage(`CRT CONTRAST/SAT: ${Math.round(tintSaturation * 100)}%`);
-      }
-      return true;
-    }
-
-    if (hit.kind === 'key' && hit.code) {
-      pressVirtualKey(hit.code);
-      if (hit.code === 'Backspace') {
-        backspace();
-      } else if (hit.code === 'Enter') {
-        submitCommand();
-      } else if (hit.code.startsWith('Key')) {
-        typeCharacter(hit.code.slice(3).toLowerCase());
-      } else if (hit.code.startsWith('Digit')) {
-        typeCharacter(hit.code.slice(5));
-      } else if (KEY_CODE_CHAR_MAP[hit.code]) {
-        typeCharacter(KEY_CODE_CHAR_MAP[hit.code]);
       }
       return true;
     }
@@ -1261,33 +932,6 @@ export function createTvFinale(): TvFinaleHandle {
 
   function setHoveredScreen(id: ScreenId | null): void {
     hoveredId = id;
-  }
-
-  function setTerminalFocus(focused: boolean): void {
-    heroTerminal.setFocused(focused);
-  }
-
-  function typeCharacter(char: string): void {
-    heroTerminal.pushChar(char);
-  }
-
-  function backspace(): void {
-    heroTerminal.backspace();
-  }
-
-  function submitCommand(): string | null {
-    const result = heroTerminal.submit();
-    if (result === 'posters') {
-      for (const reel of posterReels.values()) {
-        reel.advancePoster(uTime.value);
-      }
-      triggerStatic(undefined, 0.25);
-    } else if (result === 'degauss') {
-      triggerDegauss();
-    } else if (result === 'static') {
-      triggerStatic(undefined, 0.35);
-    }
-    return result;
   }
 
   function getScreenInfos(viewportW: number, viewportH: number): ScreenScreenInfo[] {
@@ -1340,7 +984,6 @@ export function createTvFinale(): TvFinaleHandle {
 
   function dispose(): void {
     disposed = true;
-    heroTerminal.dispose();
     for (const reel of posterReels.values()) reel.dispose();
     if (headingHandle) headingHandle.dispose?.();
     headingMap?.dispose();
@@ -1362,12 +1005,6 @@ export function createTvFinale(): TvFinaleHandle {
     hitTest,
     handleClick,
     setHoveredScreen,
-    setTerminalFocus,
-    typeCharacter,
-    backspace,
-    submitCommand,
-    getTerminalText: () => heroTerminal.getText(),
-    pressVirtualKey,
     getScreenInfos,
     dispose,
   };
