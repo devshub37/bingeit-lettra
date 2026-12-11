@@ -98,24 +98,29 @@ export function createExperience(
   renderer.setSize(viewportW, viewportH, false);
 
   const pondScene = new Scene();
-  pondScene.background = new Color('#052017');
+  const pondBgColor = new Color('#052017');
+  const beachBgColor = new Color('#f4cf90');
+  pondScene.background = pondBgColor.clone();
 
   const pondCamera = new PerspectiveCamera(42, Math.max(viewportW / viewportH, 0.25), 0.1, 120);
-  pondCamera.position.set(0, -2.0, 19.0);
-  pondCamera.lookAt(0, 0.2, 0);
+  pondCamera.position.set(0, -0.05, 19.6);
+  pondCamera.up.set(0, 1, 1).normalize();
+  pondCamera.lookAt(0, 0, 0);
 
-  // Offscreen camera & target framing the live Note on the Beach to display inside main CRT screen_hero
-  const insetTarget = new RenderTarget(1440, 1290, {
+  // Offscreen RenderTarget matching viewport aspect so screen_hero optically continues live pondCamera view
+  const insetTarget = new RenderTarget(1280, 800, {
     minFilter: LinearFilter,
     magFilter: LinearFilter,
     depthBuffer: true,
     generateMipmaps: false,
   });
-  const insetCamera = new PerspectiveCamera(41, 1440 / 1290, 0.1, 120);
-  insetCamera.position.set(SHEET_PLACE.x - 1.15, SHEET_PLACE.y - 1.55, 14.2);
-  insetCamera.up.set(0, 1, 0);
-  insetCamera.lookAt(SHEET_PLACE.x - 0.35, SHEET_PLACE.y + 0.08, SHEET_PLACE.z);
-  insetCamera.updateMatrixWorld(true);
+
+  function syncInsetTargetSize(w: number, h: number): void {
+    const maxDim = 1920;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5, maxDim / Math.max(w, h, 1));
+    insetTarget.setSize(Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr)));
+  }
+  syncInsetTargetSize(viewportW, viewportH);
 
   const waterPlane = new Plane(new Vector3(0, 0, 1), -WATER_Z);
   const raycaster = new Raycaster();
@@ -123,11 +128,19 @@ export function createExperience(
   const _hitPt = new Vector3();
 
   // Camera interpolation scratch vectors
-  const _camFrom = new Vector3();
-  const _camTo = new Vector3();
-  const _lookFrom = new Vector3();
-  const _lookTo = new Vector3();
+  const _pondPos = new Vector3();
+  const _pondLook = new Vector3();
+  const _sheetPos = new Vector3();
+  const _sheetLook = new Vector3();
+  const _editPos = new Vector3();
+  const _editLook = new Vector3();
   const _lookCur = new Vector3();
+  const _upPondXY = new Vector2(0, 1);
+  const _upSheetXY = new Vector2();
+  const _upCurXY = new Vector2();
+  const _bgCur = new Color();
+  let sheetEditing = false;
+  let editBlend = 0;
 
   // Sub-systems populated once assets decode
   let shore: ReturnType<typeof createPondShore> | null = null;
@@ -239,55 +252,103 @@ export function createExperience(
     }
   })();
 
-  function updatePondCamera(j: number): void {
+  function updatePondCamera(j: number, dt: number): void {
     const aspect = Math.max(viewportW / Math.max(viewportH, 1), 0.25);
-    const mobileScale = aspect < 0.85 ? 1 + (0.85 - aspect) * 0.72 : 1;
+    const isPortrait = aspect < 0.85;
+    const pondReach = isPortrait ? 1 + (0.85 - aspect) * 0.72 : 1;
+    const sheetReach = isPortrait ? Math.max(1, 0.72 / aspect) : 1;
 
-    // 1. Pond hero stop (j: 0 -> 0.72) — zoomed-out wide framing over pond, leaves, koi & underwater ink
-    const pondPos = new Vector3(-0.35, -2.05, 19.0 * mobileScale);
-    const pondLook = new Vector3(-0.2, 0.25, 0);
+    // 1. Overhead Pond shot (j: 0 .. 0.62)
+    _pondPos.set(0, -0.05, 19.6 * pondReach);
+    _pondLook.set(0, 0, 0);
 
-    // 2. Note on the Beach stop (j: 1.15 -> 1.72) — zoomed-out shore view showing water lapping sand & full beach note
-    const sheetZoom = aspect < 0.85 ? 20.4 : 15.8;
-    const sheetPos = new Vector3(SHEET_PLACE.x - 1.55, SHEET_PLACE.y - 1.9, sheetZoom);
-    const sheetLook = new Vector3(SHEET_PLACE.x - 0.65, SHEET_PLACE.y + 0.08, SHEET_PLACE.z);
+    // 2. Lettra-faithful oblique Beach Note framing (lean 37°, turn -11°, sheet yaw +0.06)
+    const baseDist = 8.4 * sheetReach;
+    const lean = (37 * Math.PI) / 180;
+    const turn = (-11 * Math.PI) / 180;
+    const horizDist = baseDist * Math.sin(lean);
+    _sheetPos.set(
+      SHEET_PLACE.x + horizDist * Math.sin(turn),
+      SHEET_PLACE.y - horizDist * Math.cos(turn),
+      SHEET_PLACE.z + baseDist * Math.cos(lean),
+    );
+    _sheetLook.set(SHEET_PLACE.x - 0.14, SHEET_PLACE.y + 0.04, SHEET_PLACE.z);
 
-    // Blend smoothly from pond -> beach sheet across [0.68 .. 1.24]
-    const toSheetT = Math.min(Math.max((j - 0.68) / (1.24 - 0.68), 0), 1);
-    const smoothSheet = toSheetT * toSheetT * (3 - 2 * toSheetT);
-
-    // Align cleanly toward the inset framing as handoff to TV monitor approaches [1.66 .. 1.90]
-    const toInsetT = Math.min(Math.max((j - 1.66) / 0.24, 0), 1);
-    const smoothInset = toInsetT * toInsetT * (3 - 2 * toInsetT);
-
-    _camFrom.lerpVectors(pondPos, sheetPos, smoothSheet);
-    _lookFrom.lerpVectors(pondLook, sheetLook, smoothSheet);
-
-    // Gentle arc along Y while gliding across the water toward the beach
-    _camFrom.y += Math.sin(Math.PI * smoothSheet) * 0.85 * (1 - smoothInset);
-    _camFrom.z += Math.sin(Math.PI * smoothSheet) * 2.2 * (1 - smoothInset);
-
-    // Converge onto insetCamera view of the Beach Note so entering the CRT screen feels continuous
-    _camTo.copy(insetCamera.position);
-    _lookTo.set(SHEET_PLACE.x - 0.35, SHEET_PLACE.y + 0.08, SHEET_PLACE.z);
-
-    pondCamera.position.lerpVectors(_camFrom, _camTo, smoothInset);
-    _lookCur.lerpVectors(_lookFrom, _lookTo, smoothInset);
-
-    if (pointerNdc && !reducedMotion) {
-      pondCamera.position.x += pointerNdc.x * 0.34 * (1 - smoothInset);
-      pondCamera.position.y += pointerNdc.y * 0.22 * (1 - smoothInset);
+    // Closer upright framing while actively editing the Beach Note
+    const editTarget = sheetEditing && j < JOURNEY_STOPS.tvStart ? 1 : 0;
+    if (reducedMotion) {
+      editBlend = editTarget;
+    } else {
+      editBlend = Math.min(1, Math.max(0, editBlend + Math.sign(editTarget - editBlend) * (dt / 0.9)));
+    }
+    const editEase = editBlend * editBlend * (3 - 2 * editBlend);
+    if (editEase > 0) {
+      const editDist = baseDist * 0.8;
+      const editLean = ((isPortrait ? 0 : 6) * Math.PI) / 180;
+      const eHoriz = editDist * Math.sin(editLean);
+      _editPos.set(
+        SHEET_PLACE.x + eHoriz * Math.sin(SHEET_PLACE.yaw),
+        SHEET_PLACE.y - eHoriz * Math.cos(SHEET_PLACE.yaw),
+        SHEET_PLACE.z + editDist * Math.cos(editLean),
+      );
+      _editLook.set(SHEET_PLACE.x, SHEET_PLACE.y, SHEET_PLACE.z);
+      _sheetPos.lerp(_editPos, editEase);
+      _sheetLook.lerp(_editLook, editEase);
     }
 
-    pondCamera.aspect = aspect;
-    pondCamera.up.set(0, 1, 0);
-    pondCamera.lookAt(_lookCur);
+    // Smooth flight & gaze curve from Pond -> Beach Note across [pond.to .. sheet.from]
+    const segSpan = JOURNEY_STOPS.sheet.from - JOURNEY_STOPS.pond.to;
+    const rawT = Math.min(Math.max((j - JOURNEY_STOPS.pond.to) / Math.max(segSpan, 0.01), 0), 1);
+    const posT = rawT * rawT * (3 - 2 * rawT);
+    const aimT = 1 - Math.pow(1 - posT, 1.15);
 
-    const fov = 42 + smoothSheet * -1.0;
-    if (Math.abs(pondCamera.fov - fov) > 0.05) {
-      pondCamera.fov = fov;
+    pondCamera.position.lerpVectors(_pondPos, _sheetPos, posT);
+    _lookCur.lerpVectors(_pondLook, _sheetLook, aimT);
+
+    // Subtle interior zoom-out inside the live RenderTarget across [tvStart .. exitAt] (Lettra eR)
+    const rtPullRaw = Math.min(
+      Math.max((j - JOURNEY_STOPS.tvStart) / Math.max(TV_CONFIG.pullback.exitAt - JOURNEY_STOPS.tvStart, 0.01), 0),
+      1,
+    );
+    const rtPull = rtPullRaw * rtPullRaw * (3 - 2 * rtPullRaw);
+    if (rtPull > 0) {
+      const pullFactor = 1 + ((isPortrait ? 1.85 : 1.42) - 1) * rtPull;
+      pondCamera.position.sub(_lookCur).multiplyScalar(pullFactor).add(_lookCur);
+    }
+
+    // Blend horizon background color smoothly from deep pond emerald -> sunlit beach gold
+    const skyMix = Math.min(Math.max((posT - 0.25) / 0.72, 0), 1);
+    _bgCur.copy(pondBgColor).lerp(beachBgColor, skyMix);
+    if (pondScene.background instanceof Color) {
+      pondScene.background.copy(_bgCur);
+    }
+
+    // Rotate camera up-vector smoothly from Pond north (+Y) toward Beach Note oblique azimuth
+    _upSheetXY.set(_sheetLook.x - _sheetPos.x, _sheetLook.y - _sheetPos.y);
+    if (_upSheetXY.lengthSq() > 1e-6) _upSheetXY.normalize();
+    else _upSheetXY.set(0, 1);
+
+    if (editEase > 0) {
+      _upSheetXY.lerp(new Vector2(-Math.sin(SHEET_PLACE.yaw), Math.cos(SHEET_PLACE.yaw)), editEase).normalize();
+    }
+    _upCurXY.lerpVectors(_upPondXY, _upSheetXY, posT);
+    if (_upCurXY.lengthSq() > 1e-6) _upCurXY.normalize();
+
+    if (pointerNdc && !reducedMotion && j < JOURNEY_STOPS.tvStart) {
+      const swayAtten = 1 - editEase;
+      pondCamera.position.x += pointerNdc.x * 0.28 * swayAtten;
+      pondCamera.position.y += pointerNdc.y * 0.18 * swayAtten;
+    }
+
+    const aspectChanged = Math.abs(pondCamera.aspect - aspect) > 1e-4;
+    const fovChanged = Math.abs(pondCamera.fov - 42) > 0.05;
+    pondCamera.aspect = aspect;
+    pondCamera.fov = 42;
+    if (aspectChanged || fovChanged) {
       pondCamera.updateProjectionMatrix();
     }
+    pondCamera.up.set(_upCurXY.x, _upCurXY.y, 1).normalize();
+    pondCamera.lookAt(_lookCur);
     pondCamera.updateMatrixWorld(true);
   }
 
@@ -308,25 +369,16 @@ export function createExperience(
       const damp = reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
       progressJ += (targetProgressJ - progressJ) * damp;
 
-      // Soft subtle dusk bridge strictly around j = 1.88 swap
-      const veilRaw =
-        progressJ < 1.78
-          ? 0
-          : progressJ > 1.98
-            ? 0
-            : progressJ <= 1.88
-              ? (progressJ - 1.78) / 0.1
-              : (1.98 - progressJ) / 0.1;
-      const veil = Math.max(0, Math.min(0.32, veilRaw * 0.32));
-      if (Math.abs(veil - lastVeil) > 0.008) {
-        lastVeil = veil;
-        callbacks.onVeilChange?.(veil);
+      // Keep clean optical match-cut into TV monitor with zero dark veil flash
+      if (lastVeil !== 0) {
+        lastVeil = 0;
+        callbacks.onVeilChange?.(0);
       }
 
-      const inTvWorld = progressJ >= 1.88 && Boolean(tvFinale);
+      const inTvWorld = progressJ >= JOURNEY_STOPS.tvStart && Boolean(tvFinale);
 
       if (!inTvWorld) {
-        updatePondCamera(progressJ);
+        updatePondCamera(progressJ, dt);
 
         if (water && waterInk && foliage && koi && sheet) {
           // Run simulation steps
@@ -338,13 +390,13 @@ export function createExperience(
           waterInk.render(renderer);
 
           foliage.update(elapsed, dt, reducedMotion);
-          koi.update(dt, progressJ < 1.78, reducedMotion);
+          koi.update(dt, progressJ < JOURNEY_STOPS.sheet.from + 0.08, reducedMotion);
           shore?.update(elapsed, dt, reducedMotion);
           sheet.update(elapsed, dt, reducedMotion, shore?.sampleWind);
 
           renderer.render(pondScene, pondCamera);
 
-          if (progressJ >= JOURNEY_STOPS.sheet.from - 0.35 && progressJ <= 1.84) {
+          if (progressJ >= JOURNEY_STOPS.sheet.from - 0.2 && progressJ <= JOURNEY_STOPS.tvStart - 0.02) {
             const anchor = sheet.headOnScreen(pondCamera, viewportW, viewportH);
             callbacks.onSheetAnchor?.(
               anchor ? { x: anchor.x, y: anchor.y, scale: 1, visible: true } : { x: 0, y: 0, scale: 1, visible: false },
@@ -357,15 +409,20 @@ export function createExperience(
       } else if (tvFinale) {
         callbacks.onSheetAnchor?.({ x: 0, y: 0, scale: 1, visible: false });
 
-        // Keep live Beach Note rendering into insetTarget for main CRT screen_hero
+        // Render live Beach Note from exact matching pondCamera into insetTarget for seamless optical CRT continuity
+        updatePondCamera(Math.min(progressJ, TV_CONFIG.pullback.exitAt + 0.05), dt);
         if (water && shore && sheet) {
+          if (progressJ < TV_CONFIG.deskFlyIn.until) {
+            water.advance(dt);
+            water.render(renderer);
+          }
           water.update(elapsed, dt);
           shore.update(elapsed, dt, reducedMotion);
           sheet.update(elapsed, dt, reducedMotion, shore.sampleWind);
 
           const prevTarget = renderer.getRenderTarget();
           renderer.setRenderTarget(insetTarget);
-          renderer.render(pondScene, insetCamera);
+          renderer.render(pondScene, pondCamera);
           renderer.setRenderTarget(prevTarget);
         }
 
@@ -411,10 +468,10 @@ export function createExperience(
     const ndc = pointerToNdc(e.clientX, e.clientY);
     pointerNdc = ndc;
 
-    if (progressJ < 1.88) {
+    if (progressJ < JOURNEY_STOPS.tvStart) {
       const pt = pondHitWorld(ndc.x, ndc.y);
       if (pt) {
-        if (progressJ >= 0.85 && isOnShore(pt.x, pt.y, -0.02)) {
+        if (progressJ >= 0.72 && isOnShore(pt.x, pt.y, -0.02)) {
           // On land (sandy beach): cursor generates a swift of wind & scatters beach leaves without rippling pond
           water?.liftFinger();
           waterInk?.liftFinger();
@@ -456,10 +513,10 @@ export function createExperience(
     const ndc = pointerToNdc(e.clientX, e.clientY);
     pointerNdc = ndc;
 
-    if (progressJ < 1.88) {
+    if (progressJ < JOURNEY_STOPS.tvStart) {
       const pt = pondHitWorld(ndc.x, ndc.y);
       if (pt) {
-        if (progressJ >= 0.85 && isOnShore(pt.x, pt.y, -0.02)) {
+        if (progressJ >= 0.72 && isOnShore(pt.x, pt.y, -0.02)) {
           shore?.gustBurst(pt.x, pt.y);
         } else if (water && foliage && koi) {
           water.ripple(pt.x, pt.y);
@@ -494,6 +551,7 @@ export function createExperience(
       targetProgressJ = Math.min(Math.max(j, 0), JOURNEY_STOPS.tvEnd);
     },
     setSheetEditing(editing: boolean) {
+      sheetEditing = editing;
       sheet?.setEditing(editing);
     },
     setSheetBlocks(blocks: NoteBlock[]) {
@@ -514,6 +572,7 @@ export function createExperience(
       viewportH = Math.max(h, 1);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(viewportW, viewportH, false);
+      syncInsetTargetSize(viewportW, viewportH);
     },
     dispose() {
       disposed = true;

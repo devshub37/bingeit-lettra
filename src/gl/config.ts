@@ -124,16 +124,20 @@ export const SCENE_COPY = {
   tvMonitor: 'bingeIT — Cinema, unbound.\nAll platforms. One native app.',
 };
 
-// Camera & timeline stops for the 3-chapter journey (Pond -> Lake Note -> TV Wall -> Ending)
+// Camera & timeline stops matching Lettra's 3-chapter cadence:
 // Progress j runs 0.0 -> 3.0 across the 3D journey:
-//   0.0 - 0.85 : Chapter 0 (Pond / Water Interaction — leaves already in water!)
-//   0.85 - 1.70: Chapter 1 (Note on the Lake — sweeps across pond to floating bingeIT sheet)
-//   1.70 - 3.00: Chapter 2 (TV Wall — transitions into TV room, desk flies in, interactive main CRT + movie posters)
+//   0.00 - 0.62 : Chapter 0 (Pond — interactive water, koi, leaves & underwater typography)
+//   0.62 - 1.15 : Swoop low across sunlit water & shore onto tilted Beach Note
+//   1.15 - 1.62 : Chapter 1 (Note on the Beach — oblique 37° view, cursor sand wind)
+//   1.62 - 2.18 : TV Pullback Phase 1 — optical match-cut straight out of main CRT bezel
+//   2.18 - 2.78 : TV Pullback Phase 2 — desk & 4 poster CRTs fly in while camera sweeps to stack
+//   2.78 - 3.00 : Desk landing settle & scroll-past tilt into BingeIt pricing
 export const JOURNEY_STOPS = {
-  pond: { from: 0, to: 0.72 },
-  sheet: { from: 1.15, to: 1.72 },
-  tvStart: 1.85,
-  tvLanded: 2.55,
+  pond: { from: 0, to: 0.62 },
+  sheet: { from: 1.15, to: 1.62 },
+  tvStart: 1.62,
+  tvExit: 2.04,
+  tvLanded: 2.52,
   tvEnd: 3.0,
 };
 
@@ -308,12 +312,12 @@ export const KOI_CONFIG = {
 };
 
 export const SHEET_PLACE = {
-  x: 22.0,
-  y: -2.4,
-  z: 0.16,
+  x: 24.0,
+  y: -3.0,
+  z: 0.135,
   yaw: 0.06,
-  width: 5.5,
-  height: 7.4,
+  width: 3.6,
+  height: 3.6 * Math.SQRT2,
 };
 
 export const WATER_Z = 0;
@@ -321,11 +325,11 @@ export const BED_Z = -1.9;
 export const WATER_SCALE = 0.475;
 
 export const TV_CONFIG = {
-  pullback: { exitAt: 2.55, exitDistance: 1.31, pullOut: 1.25, lookAbove: 17, lookAbovePeak: 0.82 },
-  deskFlyIn: { from: 1.95, until: 2.68 },
-  deskShadows: { opacity: 0.55, growFrom: 0.4, fadeHeight: 2, maskFrom: 2.5, maskTo: 2.75 },
-  timing: { headingAt: 2.6, monitorsFrom: 2.45 },
-  scroll: { drop: 0.34, back: 0, tip: 0.6 },
+  pullback: { exitAt: 2.04, exitDistance: 1.31, pullOut: 1.22, lookAbove: 17, lookAbovePeak: 0.82 },
+  deskFlyIn: { from: 2.04, until: 2.52 },
+  deskShadows: { opacity: 0.55, growFrom: 0.4, fadeHeight: 2, maskFrom: 2.38, maskTo: 2.52 },
+  timing: { headingAt: 2.44, monitorsFrom: 2.34 },
+  scroll: { drop: 0.36, back: 0, tip: 0.65 },
   fog: { fogStart: 0.05, fogEnd: -1.4, color: '#090b0b', sideStart: 6, sideEnd: 0.5 },
   heading: {
     wallGap: 0.05,

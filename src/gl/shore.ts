@@ -31,8 +31,8 @@ import { createBeachWind, WindSample } from './beachWind';
 
 // Lettra-faithful curved eastern sandy beach shoreline housing the bingeIT note
 const SHORE_AREA = {
-  origin: new Vector2(11, -21),
-  size: new Vector2(26, 38),
+  origin: new Vector2(13, -23),
+  size: new Vector2(36, 48),
   reach: 3.5,
 };
 
@@ -64,12 +64,13 @@ function toBeachLocal(x: number, y: number): { sx: number; sy: number } {
 
 /** Signed inland distance from the curved water line (negative = pond, positive = dry beach plateau). */
 function signedBeachU(sx: number, sy: number): number {
-  // Shoreline curves gently around ~sx = -3.15 so the full note sits comfortably on dry warm sand
-  // while the sparkling shallow shoreline stays visible on the left side of the Beach Note camera.
-  const bayCurve = 0.03 * sy * sy;
+  // Lettra shoreline cove: gentle diagonal bank & bay curve lapping close to the left margin of the paper note
+  const uRot = sx * 0.9806 + sy * 0.1961;
+  const vRot = -sx * 0.1961 + sy * 0.9806;
+  const bayCurve = 0.036 * vRot * vRot;
   const waveWiggle =
-    0.32 * (0.6 * Math.sin(0.65 * sy + 1.2) + 0.28 * Math.sin(1.7 * sy + 0.4) + 0.12 * Math.sin(3.9 * sy - 0.8));
-  return sx + 3.15 - bayCurve + waveWiggle;
+    0.26 * (0.6 * Math.sin(0.7 * vRot + 1.3) + 0.28 * Math.sin(1.9 * vRot + 0.4) + 0.12 * Math.sin(4.3 * vRot - 0.9));
+  return uRot + 2.12 - bayCurve + waveWiggle;
 }
 
 /** Smoothly shapes beach elevation from submerged pond bed (-0.52) to sand plateau (+0.12..+0.26). */
@@ -158,8 +159,8 @@ export function createPondShore(): PondShore {
   distanceTexture.wrapT = RepeatWrapping;
   distanceTexture.needsUpdate = true;
 
-  // High-density shore terrain mesh covering shallow cove -> warm dry sand beach
-  const geo = new PlaneGeometry(size.x, size.y, 160, 220);
+    // High-density shore terrain mesh covering shallow cove -> wide warm dry sand beach horizon
+    const geo = new PlaneGeometry(size.x, size.y, 192, 240);
   geo.translate(origin.x + size.x / 2, origin.y + size.y / 2, 0);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -297,17 +298,17 @@ export function createPondShore(): PondShore {
 
     // Scatter natural fallen leaves along the sandy beach surrounding the note (never covering the text area)
     let placed = 0;
-    for (let i = 0; i < 160 && placed < 28; i++) {
-      const wx = SHEET_PLACE.x - 4.2 + hash01(i * 3.1 + 11) * 10.8;
-      const wy = SHEET_PLACE.y - 7.4 + hash01(i * 5.7 + 23) * 14.8;
+    for (let i = 0; i < 180 && placed < 32; i++) {
+      const wx = SHEET_PLACE.x - 3.6 + hash01(i * 3.1 + 11) * 10.6;
+      const wy = SHEET_PLACE.y - 6.8 + hash01(i * 5.7 + 23) * 14.4;
       const elev = shoreElevation(wx, wy) - WATER_Z;
-      if (elev < 0.025) continue;
+      if (elev < 0.022) continue;
 
       const { sx, sy } = toBeachLocal(wx, wy);
       // Keep the center reading area of the sheet unobstructed (allow perimeter frame touches)
-      if (Math.abs(sx) < SHEET_PLACE.width * 0.46 && Math.abs(sy) < SHEET_PLACE.height * 0.46) continue;
+      if (Math.abs(sx) < SHEET_PLACE.width * 0.47 && Math.abs(sy) < SHEET_PLACE.height * 0.47) continue;
 
-      const sc = 0.85 + hash01(i + 41) * 0.65;
+      const sc = 0.65 + hash01(i + 41) * 0.52;
       const rotZ = hash01(i + 97) * Math.PI * 2;
       const z = WATER_Z + elev + 0.015;
 
@@ -350,14 +351,14 @@ export function createPondShore(): PondShore {
     // Add 4 small shoreline flowers near wet sand edge
     let flowers = 0;
     for (let i = 0; i < 60 && flowers < 4; i++) {
-      const wx = SHEET_PLACE.x - 4.2 + hash01(i * 7.3 + 5) * 4.5;
-      const wy = SHEET_PLACE.y - 5.2 + hash01(i * 9.1 + 17) * 10.4;
+      const wx = SHEET_PLACE.x - 3.6 + hash01(i * 7.3 + 5) * 3.8;
+      const wy = SHEET_PLACE.y - 4.8 + hash01(i * 9.1 + 17) * 9.6;
       const elev = shoreElevation(wx, wy) - WATER_Z;
       if (elev < 0.01 || elev > 0.095) continue;
       const fm = new Mesh(flowerGeo, flowerMats[flowers % flowerMats.length]);
       fm.position.set(wx, wy, WATER_Z + elev + 0.02);
       fm.rotation.z = hash01(i + 301) * Math.PI * 2;
-      fm.scale.setScalar(0.95 + hash01(i + 333) * 0.45);
+      fm.scale.setScalar(0.75 + hash01(i + 333) * 0.35);
       fm.renderOrder = 0.35;
       propGroup.add(fm);
       flowers++;

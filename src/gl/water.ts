@@ -576,8 +576,8 @@ export async function createPondWater(
     layerAlpha = layerAlpha.add(mask.mul(float(1).sub(layerAlpha)));
   }
 
-  // Distance fog/tint at far pond horizon
-  const distFade = smoothstep(26, 68, length(positionWorld.sub(vec3(0, 0, WATER_Z))));
+  // Distance fog/tint far beyond the eastern shoreline
+  const distFade = smoothstep(38, 86, length(positionWorld.sub(vec3(0, 0, WATER_Z))));
 
   const shallowFade = shore
     ? (() => {

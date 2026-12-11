@@ -86,18 +86,22 @@ export function App() {
       const pondTop = pondEl.offsetTop;
       const noteTop = noteEl.offsetTop;
       const tvTop = tvEl.offsetTop;
-      const tvBottom = tvTop + tvEl.offsetHeight - window.innerHeight * 0.4;
+      const tvBottom = tvTop + tvEl.offsetHeight - window.innerHeight * 0.15;
 
       let j = 0;
       if (scrollY < noteTop) {
         const u = (scrollY - pondTop) / Math.max(noteTop - pondTop, 1);
-        j = Math.max(0, Math.min(1, u)) * 1.15;
+        j = Math.max(0, Math.min(1, u)) * JOURNEY_STOPS.sheet.from;
       } else if (scrollY < tvTop) {
         const u = (scrollY - noteTop) / Math.max(tvTop - noteTop, 1);
-        j = 1.15 + Math.max(0, Math.min(1, u)) * (1.88 - 1.15);
+        j =
+          JOURNEY_STOPS.sheet.from +
+          Math.max(0, Math.min(1, u)) * (JOURNEY_STOPS.tvStart - JOURNEY_STOPS.sheet.from);
       } else {
         const u = (scrollY - tvTop) / Math.max(tvBottom - tvTop, 1);
-        j = 1.88 + Math.max(0, Math.min(1, u)) * (JOURNEY_STOPS.tvEnd - 1.88);
+        j =
+          JOURNEY_STOPS.tvStart +
+          Math.max(0, Math.min(1, u)) * (JOURNEY_STOPS.tvEnd - JOURNEY_STOPS.tvStart);
       }
 
       setProgressJ(j);
@@ -124,15 +128,15 @@ export function App() {
       targetId === 'rich-text'
         ? absTop + el.offsetHeight * 0.28
         : targetId === 'surfaces'
-          ? absTop + el.offsetHeight * 0.56
+          ? absTop + el.offsetHeight * 0.63
           : absTop;
     window.scrollTo({ top: offset, behavior: 'smooth' });
   }
 
   const activeChapter: 'pond' | 'note' | 'tv' | 'ending' =
-    progressJ < 0.88
+    progressJ < 0.72
       ? 'pond'
-      : progressJ < 1.82
+      : progressJ < JOURNEY_STOPS.tvStart - 0.04
         ? 'note'
         : progressJ < 2.94
           ? 'tv'
@@ -176,7 +180,7 @@ export function App() {
 
       {/* Floating Lake Note Interactive Overlay */}
       <LakeSheetOverlay
-        visible={progressJ >= 0.92 && progressJ <= 1.84}
+        visible={progressJ >= 0.92 && progressJ <= JOURNEY_STOPS.tvStart - 0.02}
         anchor={sheetAnchor}
         editing={sheetEditing}
         blocks={sheetBlocks}

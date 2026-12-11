@@ -61,9 +61,9 @@ const SHEET_H = SHEET_PLACE.height;
 const INK_COLOR = '#3c2a1a';
 
 const CORNER_LEAVES = [
-  { x: -1.65, y: 2.35, angle: 2.45, scale: 1.25, cell: new Vector2(0, 1) },
-  { x: 1.75, y: -0.95, angle: -1.3, scale: 1.05, cell: new Vector2(2, 1) },
-  { x: 0.35, y: -2.85, angle: 2.6, scale: 1.1, cell: new Vector2(1, 0) },
+  { x: -1.52, y: 2.06, angle: 2.45, scale: 0.88, cell: new Vector2(0, 1) },
+  { x: 1.62, y: -0.84, angle: -1.3, scale: 0.76, cell: new Vector2(2, 1) },
+  { x: 0.28, y: -2.32, angle: 2.6, scale: 0.8, cell: new Vector2(1, 0) },
 ];
 
 async function loadMsdfTexture(url: string): Promise<Texture> {
@@ -150,7 +150,7 @@ export function createLakeSheet(
   root.add(paperMesh);
 
   // Soft directional contact shadow cast onto the warm beach sand beneath the paper
-  const shadowGeo = new PlaneGeometry(SHEET_W + 0.85, SHEET_H + 0.85, 1, 1);
+  const shadowGeo = new PlaneGeometry(SHEET_W + 0.65, SHEET_H + 0.65, 1, 1);
   const shadowMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   const shDistX = float(halfW + 0.08).sub(positionLocal.x.abs());
   const shDistY = float(halfH + 0.08).sub(positionLocal.y.abs());
@@ -170,7 +170,7 @@ export function createLakeSheet(
   leafMat.colorNode = leafSample.rgb;
   leafMat.opacityNode = leafSample.a;
   leafMat.alphaTestNode = float(0.45);
-  const leafGeo = new PlaneGeometry(0.55, 0.48);
+  const leafGeo = new PlaneGeometry(0.42, 0.36);
 
   interface CornerLeafState {
     mesh: Mesh;
@@ -237,8 +237,8 @@ export function createLakeSheet(
 
   const textContainer = new Group();
   textContainer.name = 'sheet rich text';
-  const marginX = 0.62;
-  const marginY = 0.68;
+  const marginX = 0.42;
+  const marginY = 0.46;
   textContainer.position.set(-halfW + marginX, halfH - marginY, 0.035);
   root.add(textContainer);
 
@@ -261,8 +261,8 @@ export function createLakeSheet(
     let yCursor = 0;
     currentBlocks.forEach((block, idx) => {
       const isHeading = block.kind === 'heading';
-      const fontSizeScale = isHeading ? 0.42 / 64 : 0.215 / 64;
-      const lineH = isHeading ? 64 * 1.15 : 64 * 1.46;
+      const fontSizeScale = isHeading ? 0.285 / 64 : 0.148 / 64;
+      const lineH = isHeading ? 64 * 1.14 : 64 * 1.44;
 
       const spans: RichSpan[] = block.spans.map((s) => ({
         start: s.start,
@@ -310,7 +310,7 @@ export function createLakeSheet(
       richHandles.push(handle);
 
       const blockHeight = handle.layout.metrics.lineCount * lineH * fontSizeScale;
-      yCursor += blockHeight + (isHeading ? 0.22 : idx < currentBlocks.length - 1 ? 0.2 : 0);
+      yCursor += blockHeight + (isHeading ? 0.15 : idx < currentBlocks.length - 1 ? 0.135 : 0);
     });
   };
 

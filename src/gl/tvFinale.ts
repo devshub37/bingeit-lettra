@@ -34,9 +34,9 @@ import {
   dot,
   float,
   fract,
-  length,
   mix,
   mod,
+  screenUV,
   sin,
   smoothstep,
   texture,
@@ -50,7 +50,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { configureFontTexture, createText, loadFont } from 'lettra/three';
 import type { TextHandle } from 'lettra/three';
-import { PosterEntry, SCENE_COPY, SCREEN_POSTER_REELS, TV_CONFIG } from './config';
+import { JOURNEY_STOPS, PosterEntry, SCENE_COPY, SCREEN_POSTER_REELS, TV_CONFIG } from './config';
 
 export type ScreenId = 'hero' | 'a_surface' | 'give_words' | 'lettra' | 'any_angle';
 
@@ -439,7 +439,10 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
   });
 
   const uTime = uniform(0);
-  const uCrtStrength = uniform(1);
+  const uCrtStrength = uniform(0);
+  const uScreenBlend = uniform(0);
+  const uHeroCoverCrop = uniform(new Vector2(1, 1));
+  let heroScreenAspect = 1.24;
 
   const screenBindings = new Map<
     ScreenId,
@@ -476,16 +479,25 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
   const _proj = new Vector3();
   const _smoothPointer = new Vector2(0, 0);
 
-  // Pullback camera scratch objects for smooth zoom-out from the Beach Note inside main CRT
+  // Pullback camera scratch objects for Lettra 2-stage zoom-out from Beach Note -> TV Wall
   const _heroCenterW = new Vector3();
   const _heroNormalW = new Vector3();
   const _heroUpW = new Vector3();
   const _closeCamPos = new Vector3();
   const _closeCamQuat = new Quaternion();
   const _closeLookMat = new Matrix4();
-  const _destCamPos = new Vector3();
-  const _destCamQuat = new Quaternion();
+  const _exitCamPos = new Vector3();
+  const _flyCamPos = new Vector3();
+  const _flyCamQuat = new Quaternion();
+  const _portraitDestPos = new Vector3();
+  const _portraitDestQuat = new Quaternion();
+  const _pivotPos = new Vector3();
   const _heroQuat = new Quaternion();
+  const _landedStackCenter = new Vector3();
+  const _landedHeroCenter = new Vector3();
+  const _landedHeroNormal = new Vector3();
+  const _landedHeroUp = new Vector3();
+  const _landedHeroSize = new Vector3(1.3, 1.0, 0.1);
 
   let loaded = false;
   let disposed = false;
@@ -616,7 +628,7 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
         const uHue = uniform(0);
         const uSat = uniform(1);
 
-        // Gently blend CRT curvature, vignette, and scanlines in as camera zooms out from fullscreen Beach Note
+        // Blend CRT curvature, vignette, scanlines & viewport->mesh UV smoothly as camera exits screen_hero
         const crtMask = isHero ? uCrtStrength : float(1);
         const screenUv = uv();
         const centered = screenUv.sub(0.5);
@@ -627,9 +639,12 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
         const edgeMaskY = smoothstep(0.0, 0.025, distUv.y).mul(smoothstep(1.0, 0.975, distUv.y));
         const borderMask = mix(float(1), edgeMaskX.mul(edgeMaskY), crtMask);
 
-        // Flip RenderTarget Y vertically for WebGPU live inset while keeping CanvasTextures right-side up
-        const orientedUv = isHero ? vec2(distUv.x, float(1).sub(distUv.y)) : distUv;
-        const sampleUv = clamp(orientedUv, 0.002, 0.998);
+        // Hero CRT transitions seamlessly from full-viewport screenUV (1:1 live optical continuity) to cover-cropped phosphor UVs
+        const croppedMeshUv = distUv.sub(0.5).mul(uHeroCoverCrop).add(0.5);
+        const heroMeshTexUv = vec2(croppedMeshUv.x, float(1).sub(croppedMeshUv.y));
+        const sampleUv = isHero
+          ? clamp(mix(screenUV, heroMeshTexUv, uScreenBlend), 0.001, 0.999)
+          : clamp(distUv, 0.002, 0.998);
         const baseSample = texture(srcTex, sampleUv).rgb;
 
         const scan = sin(distUv.y.mul(TV_CONFIG.filter.scanlineCount * Math.PI * 2))
@@ -664,7 +679,7 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
         const crtColor = mix(
           graded.mul(scanMod).mul(vig).mul(hoverGain),
           vec3(snow).mul(vec3(0.95, 0.88, 0.75)),
-          clamp(uStatic.add(float(0.015).mul(crtMask)), 0, 1),
+          clamp(uStatic.add(float(isHero ? 0.012 : 0.015).mul(crtMask)), 0, 1),
         ).mul(borderMask);
 
         const crtMat = new MeshBasicNodeMaterial();
@@ -729,6 +744,26 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
       stageGroup.add(textH.mesh);
     }
 
+    // Measure landed hero screen & stack bounds at animation end pose (uFly = 1), then reset to uFly = 0
+    applyFlyProgress(1);
+    stageGroup.updateMatrixWorld(true);
+    const landedBox = new Box3().setFromObject(root);
+    landedBox.getCenter(_landedStackCenter);
+    _landedStackCenter.x = root.position.x;
+
+    const heroEnd = screenBindings.get('hero');
+    if (heroEnd) {
+      const hm = heroEnd.mesh;
+      hm.updateWorldMatrix(true, false);
+      _landedHeroCenter.copy(heroEnd.localCenter).applyMatrix4(hm.matrixWorld);
+      hm.getWorldQuaternion(_heroQuat);
+      _landedHeroNormal.set(0, 0, 1).applyQuaternion(_heroQuat).normalize();
+      _landedHeroUp.set(0, 1, 0).applyQuaternion(_heroQuat).normalize();
+      const ws = hm.getWorldScale(_proj);
+      _landedHeroSize.set(heroEnd.localSize.x * ws.x, heroEnd.localSize.y * ws.y, 0.1);
+      heroScreenAspect = _landedHeroSize.x / Math.max(_landedHeroSize.y, 0.01);
+    }
+
     applyFlyProgress(0);
     for (const reel of posterReels.values()) reel.update(0, true);
     loaded = true;
@@ -751,6 +786,11 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
     stageGroup.updateMatrixWorld(true);
   }
 
+  function smoothstepRange(edge0: number, edge1: number, x: number): number {
+    const t = Math.min(Math.max((x - edge0) / Math.max(edge1 - edge0, 1e-4), 0), 1);
+    return t * t * (3 - 2 * t);
+  }
+
   function update(
     time: number,
     dt: number,
@@ -761,35 +801,48 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
     reducedMotion: boolean,
   ): void {
     uTime.value = time;
-    camera.aspect = Math.max(viewportW / Math.max(viewportH, 1), 0.25);
+    const aspect = Math.max(viewportW / Math.max(viewportH, 1), 0.25);
+    const camAspectChanged = Math.abs(camera.aspect - aspect) > 1e-4;
+    camera.aspect = aspect;
+
+    // Cover-crop aspect ratio so the live Beach Note inside screen_hero never stretches on any viewport
+    uHeroCoverCrop.value.set(Math.min(1, heroScreenAspect / aspect), Math.min(1, aspect / heroScreenAspect));
 
     if (!loaded) return;
 
-    // 1. Animate surrounding TVs, lamps, keyboard, and hero TV into desk pose across [deskFlyIn.from .. deskFlyIn.until]
-    const { from, until } = TV_CONFIG.deskFlyIn;
-    const rawU = Math.min(Math.max((progressJ - from) / Math.max(until - from, 0.01), 0), 1);
-    const easedU = reducedMotion ? 1 : 1 - Math.pow(1 - rawU, 2.15);
-    applyFlyProgress(easedU);
+    const tvStart = JOURNEY_STOPS.tvStart;
+    const { exitAt, exitDistance, pullOut, lookAbove, lookAbovePeak } = TV_CONFIG.pullback;
+    const { from: flyFrom, until: flyUntil } = TV_CONFIG.deskFlyIn;
 
-    // 2. Destination camera on desk
-    if (glCameraNode) {
-      glCameraNode.getWorldPosition(_destCamPos);
-      glCameraNode.getWorldQuaternion(_destCamQuat);
-    } else {
-      _destCamPos.set(-0.27, 0.68, 7.87);
-      _destCamQuat.identity();
-    }
+    // Normalize TV progress:
+    // Phase 1 [tvStart .. exitAt] : pull straight out of fullscreen Beach Note bezel into elevated main CRT
+    // Phase 2 [exitAt .. flyUntil] : desk props + 4 poster CRTs fly in while camera sweeps to wide stack view
+    const phase1Raw = Math.min(Math.max((progressJ - tvStart) / Math.max(exitAt - tvStart, 0.01), 0), 1);
+    const phase1Smooth = reducedMotion ? 1 : phase1Raw * phase1Raw * (3 - 2 * phase1Raw);
 
-    const narrowBoost = camera.aspect < 0.85 ? (0.85 - camera.aspect) * 38 : 0;
-    const exitT = Math.min(Math.max((progressJ - TV_CONFIG.pullback.exitAt) / 0.45, 0), 1);
+    const rawFly = Math.min(Math.max((progressJ - flyFrom) / Math.max(flyUntil - flyFrom, 0.01), 0), 1);
+    const easedFly = reducedMotion ? 1 : 1 - Math.pow(1 - rawFly, 2.15);
+    applyFlyProgress(easedFly);
 
-    // 3. Smooth zoom-out FROM inside screen_hero (Beach Note) OUT to wide desk shot!
-    const pullRaw = Math.min(Math.max((progressJ - 1.9) / (TV_CONFIG.deskFlyIn.until - 1.9), 0), 1);
-    const pullSmooth = reducedMotion ? 1 : pullRaw * pullRaw * (3 - 2 * pullRaw);
-    uCrtStrength.value = 0.22 + 0.78 * pullSmooth;
+    // Gradually illuminate room & desk lamps as camera emerges from self-lit Beach Note glass
+    const roomFade = smoothstepRange(tvStart + 0.02, exitAt, progressJ);
+    const flyLightFade = smoothstepRange(flyFrom, flyUntil - 0.1, progressJ);
+    ambient.intensity = 0.48 * roomFade;
+    keyLight.intensity = 1.85 * roomFade;
+    rimLight.intensity = 0.65 * roomFade;
+    lampLeft.intensity = 3.4 * flyLightFade;
+    lampRight.intensity = 3.2 * flyLightFade;
+
+    // Blend optical screenUV -> mesh UVs and CRT phosphor scanline/vignette filters across Phase 1
+    uScreenBlend.value = reducedMotion ? 1 : smoothstepRange(tvStart + 0.1, exitAt - 0.04, progressJ);
+    uCrtStrength.value = reducedMotion ? 1 : smoothstepRange(tvStart + 0.03, exitAt + 0.12, progressJ);
+
+    const isPortrait = aspect < 0.85;
+    const tanHalf34 = Math.tan((34 * Math.PI) / 360);
+    const exitPostT = smoothstepRange(flyUntil + 0.16, JOURNEY_STOPS.tvEnd, progressJ);
 
     const heroBinding = screenBindings.get('hero');
-    if (heroBinding && pullSmooth < 0.999) {
+    if (heroBinding) {
       const hm = heroBinding.mesh;
       hm.updateWorldMatrix(true, false);
       _heroCenterW.copy(heroBinding.localCenter).applyMatrix4(hm.matrixWorld);
@@ -800,26 +853,84 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
       const worldScale = hm.getWorldScale(_proj);
       const wSpan = heroBinding.localSize.x * worldScale.x;
       const hSpan = heroBinding.localSize.y * worldScale.y;
-      const tanHalfFov = Math.tan((34 * Math.PI) / 360);
-      const fitDist = Math.min(hSpan, wSpan / camera.aspect) / (2 * tanHalfFov) * 0.92;
+      // 0.78 factor ensures screen_hero overflows viewport cleanly at phase1=0 for a 100% seamless match-cut
+      const fitDist = (Math.min(hSpan, wSpan / aspect) / (2 * tanHalf34)) * 0.78;
 
       _closeCamPos.copy(_heroCenterW).addScaledVector(_heroNormalW, fitDist);
       _closeLookMat.lookAt(_closeCamPos, _heroCenterW, _heroUpW);
       _closeCamQuat.setFromRotationMatrix(_closeLookMat);
 
-      camera.position.lerpVectors(_closeCamPos, _destCamPos, pullSmooth);
-      camera.quaternion.slerpQuaternions(_closeCamQuat, _destCamQuat, pullSmooth);
-    } else {
-      camera.position.copy(_destCamPos);
-      camera.quaternion.copy(_destCamQuat);
+      if (!isPortrait && glCameraNode) {
+        // Desktop landscape: glide from close fullscreen -> Blender Finale camera track (Finale camera.002Action)
+        glCameraNode.updateWorldMatrix(true, false);
+        glCameraNode.getWorldPosition(_flyCamPos);
+        glCameraNode.getWorldQuaternion(_flyCamQuat);
+
+        // Aspect guard if viewport is narrower than authored 16:9 (1.778)
+        const authoredAspect = 16 / 9;
+        if (aspect < authoredAspect) {
+          _fwd.set(0, 0, -1).applyQuaternion(_flyCamQuat);
+          const distAlong = Math.max(_heroCenterW.clone().sub(_flyCamPos).dot(_fwd), 0);
+          _flyCamPos.addScaledVector(_fwd, -distAlong * (authoredAspect / aspect - 1) * 0.72);
+        }
+
+        if (progressJ < exitAt) {
+          camera.position.lerpVectors(_closeCamPos, _flyCamPos, phase1Smooth);
+          camera.quaternion.slerpQuaternions(_closeCamQuat, _flyCamQuat, phase1Smooth);
+        } else {
+          camera.position.copy(_flyCamPos);
+          camera.quaternion.copy(_flyCamQuat);
+
+          // Dramatic Lettra lookAbove pitch wave peaking at 82% of the fly-in sweep
+          if (!reducedMotion && rawFly > 0 && rawFly < 1) {
+            const peakTri =
+              rawFly < lookAbovePeak
+                ? rawFly / lookAbovePeak
+                : 1 - (rawFly - lookAbovePeak) / Math.max(1 - lookAbovePeak, 0.01);
+            const lookAboveRad = ((lookAbove * 0.68 * Math.PI) / 180) * peakTri * peakTri * (3 - 2 * peakTri);
+            camera.rotateX(lookAboveRad);
+          }
+        }
+      } else {
+        // Portrait mobile: Lettra 2-knot pullback path around tv_hero -> stacked vertical tower
+        _exitCamPos.copy(_heroCenterW).addScaledVector(_heroNormalW, fitDist * exitDistance);
+        const portraitDist =
+          (Math.max(1.4 * _landedHeroSize.y, (_landedHeroSize.x / aspect) * 2.45) / (2 * tanHalf34)) * pullOut;
+        _portraitDestPos.set(_landedStackCenter.x, _landedHeroCenter.y + 0.15, _landedStackCenter.z + portraitDist);
+        _closeLookMat.lookAt(
+          _portraitDestPos,
+          _pivotPos.set(_landedStackCenter.x, _landedHeroCenter.y + 0.35, _landedStackCenter.z),
+          _up.set(0, 1, 0),
+        );
+        _portraitDestQuat.setFromRotationMatrix(_closeLookMat);
+
+        if (progressJ < exitAt) {
+          camera.position.lerpVectors(_closeCamPos, _exitCamPos, phase1Smooth);
+          camera.quaternion.copy(_closeCamQuat);
+        } else {
+          const flySmooth = rawFly * rawFly * (3 - 2 * rawFly);
+          camera.position.lerpVectors(_exitCamPos, _portraitDestPos, flySmooth);
+          camera.quaternion.slerpQuaternions(_closeCamQuat, _portraitDestQuat, flySmooth);
+
+          if (!reducedMotion && rawFly > 0 && rawFly < 1) {
+            const peakTri =
+              rawFly < lookAbovePeak
+                ? rawFly / lookAbovePeak
+                : 1 - (rawFly - lookAbovePeak) / Math.max(1 - lookAbovePeak, 0.01);
+            camera.rotateX(((lookAbove * Math.PI) / 180) * peakTri * 0.75);
+          }
+        }
+      }
     }
 
-    if (exitT > 0 && !reducedMotion) {
-      camera.position.z += exitT * 1.15;
-      camera.position.y += exitT * 0.55;
+    // Gentle scroll-past rise & tip after desk settles toward BingeIt pricing section
+    if (exitPostT > 0 && !reducedMotion) {
+      camera.position.y -= exitPostT * TV_CONFIG.scroll.drop * 1.15;
+      camera.position.z += exitPostT * 0.55;
+      camera.rotateX(exitPostT * 0.14);
     }
 
-    // Subtle pointer sway after desk settles
+    // Subtle pointer sway after emerging from the Beach Note
     if (!reducedMotion && pointerNdc) {
       _smoothPointer.x += (pointerNdc.x - _smoothPointer.x) * Math.min(1, dt * 6);
       _smoothPointer.y += (pointerNdc.y - _smoothPointer.y) * Math.min(1, dt * 6);
@@ -827,7 +938,7 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
       _smoothPointer.lerp({ x: 0, y: 0 } as Vector2, Math.min(1, dt * 4));
     }
 
-    const swayAmp = pullSmooth * TV_CONFIG.pointer.cameraSway * 5.2 * (1 - exitT * 0.7);
+    const swayAmp = easedFly * TV_CONFIG.pointer.cameraSway * 4.8 * (1 - exitPostT * 0.75);
     if (swayAmp > 1e-4) {
       _right.set(1, 0, 0).applyQuaternion(camera.quaternion);
       _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -838,8 +949,9 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
       camera.lookAt(_swayVec);
     }
 
-    const targetFov = 34 + narrowBoost * pullSmooth + exitT * 5;
-    if (Math.abs(camera.fov - targetFov) > 0.05) {
+    const narrowFovBoost = isPortrait ? (0.85 - aspect) * 30 * rawFly : 0;
+    const targetFov = 34 + narrowFovBoost + exitPostT * 4;
+    if (camAspectChanged || Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
     }
@@ -847,17 +959,14 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
 
     // 4. Wall MSDF heading ("Now press play.")
     if (headingHandle) {
-      const hAlpha = Math.min(
-        Math.max((progressJ - (TV_CONFIG.timing.headingAt - 0.35)) / 0.35, 0),
-        1,
-      );
+      const hAlpha = smoothstepRange(TV_CONFIG.timing.headingAt - 0.25, TV_CONFIG.timing.headingAt + 0.12, progressJ);
       headingHandle.mesh.visible = hAlpha > 0.02;
-      headingHandle.mesh.scale.setScalar(camera.aspect < 0.85 ? 0.54 : 0.76);
+      headingHandle.mesh.scale.setScalar(isPortrait ? 0.54 : 0.76);
       headingHandle.uniforms.opacity.value = 0.88 * hAlpha;
     }
 
-    // 5. Update the 4 secondary movie poster CRTs
-    if (progressJ >= TV_CONFIG.timing.monitorsFrom - 0.65) {
+    // 5. Update the 4 secondary movie poster CRTs continuously once inside TV world
+    if (progressJ >= JOURNEY_STOPS.tvStart) {
       for (const reel of posterReels.values()) {
         reel.update(time, reducedMotion);
       }
