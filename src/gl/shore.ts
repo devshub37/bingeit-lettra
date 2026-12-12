@@ -22,6 +22,7 @@ import {
   positionLocal,
   smoothstep,
   texture,
+  uniform,
   uv,
   vec2,
   vec3,
@@ -29,10 +30,10 @@ import {
 import { SHEET_PLACE, WATER_Z } from './config';
 import { createBeachWind, WindSample } from './beachWind';
 
-// Lettra-faithful curved eastern sandy beach shoreline housing the bingeIT note
+// Curved southern sandy beach shoreline housing the bingeIT note (appears below pond on vertical scroll)
 const SHORE_AREA = {
-  origin: new Vector2(13, -23),
-  size: new Vector2(36, 48),
+  origin: new Vector2(-26, -48),
+  size: new Vector2(52, 36),
   reach: 3.5,
 };
 
@@ -62,15 +63,15 @@ function toBeachLocal(x: number, y: number): { sx: number; sy: number } {
   };
 }
 
-/** Signed inland distance from the curved water line (negative = pond, positive = dry beach plateau). */
+/** Signed inland distance from the curved water line (negative = northern pond, positive = dry southern beach plateau). */
 function signedBeachU(sx: number, sy: number): number {
-  // Lettra shoreline cove: gentle diagonal bank & bay curve lapping close to the left margin of the paper note
-  const uRot = sx * 0.9806 + sy * 0.1961;
-  const vRot = -sx * 0.1961 + sy * 0.9806;
-  const bayCurve = 0.036 * vRot * vRot;
+  // Gently curved northern shoreline across the top & top-left of the note so water meets sand as you scroll down
+  const uRot = -sy * 0.94 + sx * 0.34;
+  const vRot = sx * 0.94 + sy * 0.34;
+  const bayCurve = 0.022 * vRot * vRot;
   const waveWiggle =
-    0.26 * (0.6 * Math.sin(0.7 * vRot + 1.3) + 0.28 * Math.sin(1.9 * vRot + 0.4) + 0.12 * Math.sin(4.3 * vRot - 0.9));
-  return uRot + 2.12 - bayCurve + waveWiggle;
+    0.3 * (0.6 * Math.sin(0.55 * vRot + 1.1) + 0.28 * Math.sin(1.45 * vRot + 0.4) + 0.12 * Math.sin(3.4 * vRot - 0.8));
+  return uRot + 3.45 - bayCurve + waveWiggle;
 }
 
 /** Smoothly shapes beach elevation from submerged pond bed (-0.52) to sand plateau (+0.12..+0.26). */
@@ -118,8 +119,8 @@ export interface PondShore {
 
 export function createPondShore(): PondShore {
   const { origin, size, reach } = SHORE_AREA;
-  const cols = 192;
-  const rows = 280;
+  const cols = 220;
+  const rows = 168;
 
   // Bake water-side distance from shoreline into Red channel for coastal foam & shallow refraction
   const data = new Uint8Array(cols * rows);
@@ -160,7 +161,7 @@ export function createPondShore(): PondShore {
   distanceTexture.needsUpdate = true;
 
     // High-density shore terrain mesh covering shallow cove -> wide warm dry sand beach horizon
-    const geo = new PlaneGeometry(size.x, size.y, 192, 240);
+    const geo = new PlaneGeometry(size.x, size.y, 220, 160);
   geo.translate(origin.x + size.x / 2, origin.y + size.y / 2, 0);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -291,16 +292,17 @@ export function createPondShore(): PondShore {
     ];
 
     const shadowMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+    const shadowFadeU = uniform(1).onObjectUpdate(({ object }: any) => object?.userData?.shadowFade ?? 1);
     const shSample = texture(leafAtlas, uv().div(vec2(3, 2)));
     shadowMat.colorNode = vec3(0.18, 0.11, 0.05);
-    shadowMat.opacityNode = clamp(shSample.a.mul(0.32), 0, 0.35);
+    shadowMat.opacityNode = clamp(shSample.a.mul(0.32), 0, 0.35).mul(shadowFadeU);
     propsDisposables.push(leafGeo, shadowGeo, flowerGeo, shadowMat);
 
     // Scatter natural fallen leaves along the sandy beach surrounding the note (never covering the text area)
     let placed = 0;
-    for (let i = 0; i < 180 && placed < 32; i++) {
-      const wx = SHEET_PLACE.x - 3.6 + hash01(i * 3.1 + 11) * 10.6;
-      const wy = SHEET_PLACE.y - 6.8 + hash01(i * 5.7 + 23) * 14.4;
+    for (let i = 0; i < 200 && placed < 34; i++) {
+      const wx = SHEET_PLACE.x - 5.8 + hash01(i * 3.1 + 11) * 11.6;
+      const wy = SHEET_PLACE.y - 4.8 + hash01(i * 5.7 + 23) * 10.6;
       const elev = shoreElevation(wx, wy) - WATER_Z;
       if (elev < 0.022) continue;
 
@@ -348,11 +350,11 @@ export function createPondShore(): PondShore {
       placed++;
     }
 
-    // Add 4 small shoreline flowers near wet sand edge
+    // Add 4 small shoreline flowers near wet northern sand edge
     let flowers = 0;
-    for (let i = 0; i < 60 && flowers < 4; i++) {
-      const wx = SHEET_PLACE.x - 3.6 + hash01(i * 7.3 + 5) * 3.8;
-      const wy = SHEET_PLACE.y - 4.8 + hash01(i * 9.1 + 17) * 9.6;
+    for (let i = 0; i < 80 && flowers < 4; i++) {
+      const wx = SHEET_PLACE.x - 4.8 + hash01(i * 7.3 + 5) * 9.6;
+      const wy = SHEET_PLACE.y + 0.6 + hash01(i * 9.1 + 17) * 4.8;
       const elev = shoreElevation(wx, wy) - WATER_Z;
       if (elev < 0.01 || elev > 0.095) continue;
       const fm = new Mesh(flowerGeo, flowerMats[flowers % flowerMats.length]);
@@ -401,11 +403,11 @@ export function createPondShore(): PondShore {
       lf.x += lf.vx * dt;
       lf.y += lf.vy * dt;
 
-      // Gently keep beach leaves on sand above waterline and outside central reading copy
+      // Gently keep beach leaves on southern dry sand above waterline and outside central reading copy
       const groundElev = shoreElevation(lf.x, lf.y) - WATER_Z;
       if (groundElev < 0.015) {
-        lf.x += 0.08;
-        lf.vx = Math.abs(lf.vx) * 0.4;
+        lf.y -= 0.08;
+        lf.vy = -Math.abs(lf.vy) * 0.4;
       }
       const { sx, sy } = toBeachLocal(lf.x, lf.y);
       const padW = SHEET_PLACE.width * 0.44;
@@ -421,6 +423,10 @@ export function createPondShore(): PondShore {
       // Vertical bounce / flutter settle
       lf.vz -= gravity * dt;
       lf.zLift += lf.vz * dt;
+      if (lf.zLift > 1.2) {
+        lf.zLift = 1.2;
+        lf.vz = Math.min(0, lf.vz * 0.35);
+      }
       if (lf.zLift <= 0) {
         lf.zLift = 0;
         lf.vz = Math.abs(lf.vz) > 0.65 ? -lf.vz * 0.18 : 0;
@@ -447,9 +453,12 @@ export function createPondShore(): PondShore {
       lf.mesh.scale.setScalar(lf.scale * (1 + lf.zLift * 0.12));
       lf.mesh.renderOrder = lf.zLift > 0.05 ? 3.45 : 0.3;
 
-      lf.shadow.position.set(lf.x - 0.08 - lf.zLift * 0.42, lf.y - 0.1 - lf.zLift * 0.55, baseZ + 0.008);
+      const shadowFade = Math.max(0, 1 - lf.zLift * 0.95);
+      lf.shadow.visible = shadowFade > 0.02;
+      lf.shadow.userData.shadowFade = shadowFade;
+      lf.shadow.position.set(lf.x - 0.08 - lf.zLift * 0.32, lf.y - 0.1 - lf.zLift * 0.42, baseZ + 0.008);
       lf.shadow.rotation.z = lf.turn;
-      lf.shadow.scale.setScalar(lf.scale * (1.04 + lf.zLift * 0.15));
+      lf.shadow.scale.setScalar(lf.scale * Math.max(0.55, 1.04 - lf.zLift * 0.25));
     }
   }
 

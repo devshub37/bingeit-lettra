@@ -99,7 +99,7 @@ export function createExperience(
 
   const pondScene = new Scene();
   const pondBgColor = new Color('#0b4d82');
-  const beachBgColor = new Color('#f4cf90');
+  const beachBgColor = new Color('#7bc4f0');
   pondScene.background = pondBgColor.clone();
 
   const pondCamera = new PerspectiveCamera(42, Math.max(viewportW / viewportH, 0.25), 0.1, 120);

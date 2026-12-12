@@ -285,7 +285,7 @@ export const FLOATS_CONFIG = {
 
 export const KOI_CONFIG = {
   school: { count: 6, length: 2.9, lengthJitter: 0.28, speed: 2.35, speedJitter: 0.25, turn: 0.85, spacing: 3.8 },
-  area: { x: 0, y: 0, rx: 13.5, ry: 10.5, shallows: 0.15 },
+  area: { x: 0, y: -1.5, rx: 13.5, ry: 12.0, shallows: 0.15 },
   depth: { shallow: 0.2, deep: 0.85, drift: 0.08, murk: 0.65, caustics: 0.35 },
   refraction: { drift: 0.4, touch: 1.17, depth: 0.58, maxBend: 0.94 },
   swim: { beat: 4, beatPerSpeed: 1.2, bend: 0.6 },
@@ -313,8 +313,8 @@ export const KOI_CONFIG = {
 };
 
 export const SHEET_PLACE = {
-  x: 24.0,
-  y: -3.0,
+  x: 0.0,
+  y: -21.5,
   z: 0.135,
   yaw: 0.06,
   width: 3.6,

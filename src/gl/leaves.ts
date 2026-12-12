@@ -185,7 +185,7 @@ export function createFloatingLeavesAndFlowers(leafAtlas: Texture, flowerAtlas: 
   const scatter = (count: number, seedBase: number, minDist: number): Vector2[] => {
     const out: Vector2[] = [];
     for (let i = 0; out.length < count && i < count * 80; i++) {
-      const p = new Vector2((hash01(seedBase + i * 2) - 0.5) * 32, (hash01(seedBase + i * 2 + 1) - 0.5) * 24);
+      const p = new Vector2((hash01(seedBase + i * 2) - 0.5) * 32, (hash01(seedBase + i * 2 + 1) - 0.58) * 30);
       if (isOnShore(p.x, p.y, -0.22)) continue;
       if (clearZones.some((z) => Math.abs(p.x - z.x) < z.halfWidth && Math.abs(p.y - z.y) < z.halfHeight)) continue;
       if ([...placed, ...out].some((other) => other.distanceTo(p) < minDist)) continue;

@@ -49,8 +49,8 @@ export interface PondBed {
 }
 
 const BAKE_AREA = {
-  origin: new Vector2(-28, -22),
-  size: new Vector2(56, 44),
+  origin: new Vector2(-28, -28),
+  size: new Vector2(56, 54),
   maxFade: 3,
 };
 
