@@ -124,22 +124,29 @@ export const SCENE_COPY = {
   tvMonitor: 'bingeIT — Cinema, unbound.\nAll platforms. One native app.',
 };
 
-// Camera & timeline stops matching Lettra's 3-chapter cadence:
+// Camera & timeline stops:
 // Progress j runs 0.0 -> 3.0 across the 3D journey:
-//   0.00 - 0.62 : Chapter 0 (Pond — interactive water, koi, leaves & underwater typography)
-//   0.62 - 1.15 : Swoop low across sunlit water & shore onto tilted Beach Note
-//   1.15 - 1.62 : Chapter 1 (Note on the Beach — oblique 37° view, cursor sand wind)
-//   1.62 - 2.18 : TV Pullback Phase 1 — optical match-cut straight out of main CRT bezel
-//   2.18 - 2.78 : TV Pullback Phase 2 — desk & 4 poster CRTs fly in while camera sweeps to stack
-//   2.78 - 3.00 : Desk landing settle & scroll-past tilt into BingeIt pricing
+//   0.00 - 0.22 : Hook 1 (Pond — spontaneous start when scrolling down)
+//   0.22 - 1.15 : Glide smoothly down onto tilted Beach Note
+//   1.15 - 1.62 : Hook 2 (Note on the Beach — compact dwell for faster continuation)
+//   1.62 - 2.04 : TV Pullback Phase 1 — optical match-cut into Hook 3 (Note inside main CRT screen)
+//   2.04 - 2.52 : TV Pullback Phase 2 — desk & 4 poster CRTs fly in to Hook 4 (TV Wall)
+//   2.52 - 3.00 : Desk landing settle & free scroll into BingeIt pricing
 export const JOURNEY_STOPS = {
-  pond: { from: 0, to: 0.62 },
+  pond: { from: 0, to: 0.22 },
   sheet: { from: 1.15, to: 1.62 },
   tvStart: 1.62,
   tvExit: 2.04,
   tvLanded: 2.52,
   tvEnd: 3.0,
 };
+
+// Canonical 3D progress stops for the 4 smooth scroll-snap hooks:
+//   [0] Pond landing screen
+//   [1] Note on the beach
+//   [2] Note framed on the main CRT screen before stack pullback
+//   [3] Full TV Wall
+export const HOOK_PROGRESS_STOPS = [0, 1.24, 2.01, 2.58] as const;
 
 export const WATER_CONFIG = {
   motion: {

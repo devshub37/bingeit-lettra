@@ -84,6 +84,7 @@ export interface TvFinaleHandle {
     pointerNdc: { x: number; y: number } | null,
     reducedMotion: boolean,
   ): void;
+  setRuntimePosterFps?(fps: number): void;
   hitTest(ndcX: number, ndcY: number): TvHit | null;
   handleClick(hit: TvHit): boolean;
   setHoveredScreen(id: ScreenId | null): void;
@@ -262,15 +263,24 @@ class PosterReelCanvas {
   private switchAt = 0;
   private manualStep = 0;
   private lastDraw = -1;
+  private targetFps: number;
 
-  constructor(screenId: ScreenId, posters: PosterEntry[], phaseOffset: number) {
+  constructor(
+    screenId: ScreenId,
+    posters: PosterEntry[],
+    phaseOffset: number,
+    width = 512,
+    height = 416,
+    targetFps = 24,
+  ) {
     this.screenId = screenId;
     this.posters = posters;
     this.phaseOffset = phaseOffset;
+    this.targetFps = targetFps;
 
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 512;
-    this.canvas.height = 416;
+    this.canvas.width = width;
+    this.canvas.height = height;
     this.ctx = this.canvas.getContext('2d')!;
 
     this.texture = new CanvasTexture(this.canvas);
@@ -304,6 +314,10 @@ class PosterReelCanvas {
     return this.currentPoster();
   }
 
+  setTargetFps(fps: number): void {
+    this.targetFps = Math.max(4, fps);
+  }
+
   update(time: number, force = false): void {
     const cycleSec = 4.6;
     const autoIdx = Math.floor((time + this.phaseOffset) / cycleSec);
@@ -313,7 +327,7 @@ class PosterReelCanvas {
       this.switchAt = time;
     }
 
-    if (!force && time - this.lastDraw < 1 / 24) return;
+    if (!force && time - this.lastDraw < 1 / this.targetFps) return;
     this.lastDraw = time;
 
     const fadeAge = time - this.switchAt;
@@ -369,6 +383,7 @@ class PosterReelCanvas {
       ctx.fillRect(0, 0, w, h);
     }
 
+    const sc = w / 512;
     const scrim = ctx.createLinearGradient(0, h * 0.44, 0, h);
     scrim.addColorStop(0, 'rgba(5, 5, 6, 0)');
     scrim.addColorStop(0.58, 'rgba(5, 5, 6, 0.72)');
@@ -377,32 +392,32 @@ class PosterReelCanvas {
     ctx.fillRect(0, h * 0.44, w, h * 0.56);
 
     ctx.fillStyle = 'rgba(8, 8, 9, 0.72)';
-    ctx.fillRect(18, 16, 128, 30);
+    ctx.fillRect(18 * sc, 16 * sc, 128 * sc, 30 * sc);
     ctx.strokeStyle = 'rgba(217, 174, 128, 0.55)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(18, 16, 128, 30);
+    ctx.lineWidth = Math.max(1, 1.5 * sc);
+    ctx.strokeRect(18 * sc, 16 * sc, 128 * sc, 30 * sc);
     ctx.fillStyle = '#D9AE80';
-    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.font = `700 ${Math.round(14 * sc)}px "JetBrains Mono", monospace`;
     ctx.textBaseline = 'middle';
-    ctx.fillText(curr.platform, 30, 32);
+    ctx.fillText(curr.platform, 30 * sc, 32 * sc);
 
     ctx.fillStyle = 'rgba(250, 240, 224, 0.85)';
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.fillText('bingeIT', w - 82, 32);
+    ctx.font = `700 ${Math.round(13 * sc)}px "JetBrains Mono", monospace`;
+    ctx.fillText('bingeIT', w - 82 * sc, 32 * sc);
 
     ctx.fillStyle = '#FAF0E0';
-    ctx.font = '800 30px "Aspekta", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = `800 ${Math.round(30 * sc)}px "Aspekta", -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(curr.title, 22, h - 48, w - 44);
+    ctx.fillText(curr.title, 22 * sc, h - 48 * sc, w - 44 * sc);
 
     ctx.fillStyle = '#D9AE80';
-    ctx.font = '600 16px "JetBrains Mono", monospace';
-    ctx.fillText(`${curr.year}  ·  ${curr.rating}  ·  HD`, 22, h - 22);
+    ctx.font = `600 ${Math.round(16 * sc)}px "JetBrains Mono", monospace`;
+    ctx.fillText(`${curr.year}  ·  ${curr.rating}  ·  HD`, 22 * sc, h - 22 * sc);
 
     const n = this.posters.length;
     for (let i = 0; i < n; i++) {
       ctx.fillStyle = i === this.index ? '#FAF0E0' : 'rgba(255,255,255,0.28)';
-      ctx.fillRect(w - 22 - (n - i) * 14, h - 28, i === this.index ? 10 : 6, 4);
+      ctx.fillRect(w - (22 + (n - i) * 14) * sc, h - 28 * sc, (i === this.index ? 10 : 6) * sc, Math.max(2, 4 * sc));
     }
   }
 
@@ -411,7 +426,10 @@ class PosterReelCanvas {
   }
 }
 
-export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
+export function createTvFinale(
+  insetBeachNoteTex: Texture,
+  opts?: { posterWidth?: number; posterHeight?: number; posterFps?: number },
+): TvFinaleHandle {
   const scene = new Scene();
   scene.background = new Color('#090b0b');
   scene.fog = new FogExp2(TV_CONFIG.fog.color, 0.042);
@@ -434,8 +452,11 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
   scene.add(ambient, keyLight, rimLight, lampLeft, lampRight);
 
   const posterReels = new Map<ScreenId, PosterReelCanvas>();
+  const pW = opts?.posterWidth ?? 512;
+  const pH = opts?.posterHeight ?? 416;
+  const pFps = opts?.posterFps ?? 24;
   SECONDARY_SCREENS.forEach((id, idx) => {
-    posterReels.set(id, new PosterReelCanvas(id, SCREEN_POSTER_REELS[id], idx * 1.15));
+    posterReels.set(id, new PosterReelCanvas(id, SCREEN_POSTER_REELS[id], idx * 1.15, pW, pH, pFps));
   });
 
   const uTime = uniform(0);
@@ -769,8 +790,13 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
     loaded = true;
   })();
 
+  let lastFlyClipU = -1;
+
   function applyFlyProgress(uFly: number): void {
-    const clipTime = Math.min(Math.max(uFly, 0), 1) * flyClipDuration;
+    const clampedU = Math.min(Math.max(uFly, 0), 1);
+    if (Math.abs(clampedU - lastFlyClipU) < 1e-5) return;
+    lastFlyClipU = clampedU;
+    const clipTime = clampedU * flyClipDuration;
     for (const binding of flyTracks) {
       for (const tr of binding.tracks) {
         const res = tr.interpolant.evaluate(clipTime) as ArrayLike<number>;
@@ -893,7 +919,8 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
         }
       } else {
         // Portrait mobile: Lettra 2-knot pullback path around tv_hero -> stacked vertical tower
-        _exitCamPos.copy(_heroCenterW).addScaledVector(_heroNormalW, fitDist * exitDistance);
+        const exitFitDist = (Math.max(hSpan * 1.15, (wSpan * 1.24) / aspect) / (2 * tanHalf34));
+        _exitCamPos.copy(_heroCenterW).addScaledVector(_heroNormalW, exitFitDist);
         const portraitDist =
           (Math.max(1.4 * _landedHeroSize.y, (_landedHeroSize.x / aspect) * 2.45) / (2 * tanHalf34)) * pullOut;
         _portraitDestPos.set(_landedStackCenter.x, _landedHeroCenter.y + 0.15, _landedStackCenter.z + portraitDist);
@@ -1111,6 +1138,9 @@ export function createTvFinale(insetBeachNoteTex: Texture): TvFinaleHandle {
     camera,
     ready: loadPromise,
     update,
+    setRuntimePosterFps(fps: number) {
+      for (const reel of posterReels.values()) reel.setTargetFps(fps);
+    },
     hitTest,
     handleClick,
     setHoveredScreen,

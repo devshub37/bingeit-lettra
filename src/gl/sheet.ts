@@ -84,6 +84,7 @@ export function createLakeSheet(
   leafAtlas: Texture,
   water: PondWater,
   baseFont: { font: any; map: Texture },
+  opts?: { segsX?: number; segsY?: number },
 ): SheetHandle {
   const root = new Group();
   root.name = 'sheet on lake';
@@ -96,7 +97,7 @@ export function createLakeSheet(
   const toLakeU = uniform(new Matrix4());
 
   // Paper geometry with enough subdivisions for natural wind ripple, cupped curl & water buoyancy
-  const paperGeo = new PlaneGeometry(SHEET_W, SHEET_H, 48, 64);
+  const paperGeo = new PlaneGeometry(SHEET_W, SHEET_H, opts?.segsX ?? 48, opts?.segsY ?? 64);
 
   const halfW = SHEET_W / 2;
   const halfH = SHEET_H / 2;

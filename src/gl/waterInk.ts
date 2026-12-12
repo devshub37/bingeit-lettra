@@ -57,6 +57,7 @@ export function createWaterInk(
   lines: string[],
   widths: number[],
   gap: number,
+  opts?: { density?: number; maxSize?: number },
 ): WaterInk {
   const parsed = parseFont(fontJson);
   const cfg = INK_CONFIG;
@@ -90,9 +91,10 @@ export function createWaterInk(
   const extent = new Vector2(halfW * 2, halfH * 2);
   const center = new Vector2(0, 0);
 
-  const density = 96;
-  const texW = Math.min(1024, Math.round(extent.x * density));
-  const texH = Math.min(1024, Math.round(extent.y * density));
+  const density = opts?.density ?? 96;
+  const maxSize = opts?.maxSize ?? 1024;
+  const texW = Math.min(maxSize, Math.round(extent.x * density));
+  const texH = Math.min(maxSize, Math.round(extent.y * density));
 
   const makeRT = () =>
     new RenderTarget(texW, texH, {

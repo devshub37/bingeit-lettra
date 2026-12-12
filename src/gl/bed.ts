@@ -60,11 +60,16 @@ function rotate2D(p: any, angle: any) {
   return vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c)));
 }
 
-export function createPondBed(water: PondWater, bedZ: number): PondBed {
+export function createPondBed(
+  water: PondWater,
+  bedZ: number,
+  opts?: { texelsPerUnit?: number; maxSize?: number },
+): PondBed {
   const cfg = BED_CONFIG;
-  const texelsPerUnit = 24;
-  const w = Math.min(2048, Math.round(BAKE_AREA.size.x * texelsPerUnit));
-  const h = Math.min(2048, Math.round(BAKE_AREA.size.y * texelsPerUnit));
+  const texelsPerUnit = opts?.texelsPerUnit ?? 24;
+  const maxSize = opts?.maxSize ?? 2048;
+  const w = Math.min(maxSize, Math.round(BAKE_AREA.size.x * texelsPerUnit));
+  const h = Math.min(maxSize, Math.round(BAKE_AREA.size.y * texelsPerUnit));
 
   const groundRT = new RenderTarget(w, h, { depthBuffer: false });
   const stonesRT = new RenderTarget(w, h, { depthBuffer: false });

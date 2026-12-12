@@ -33,6 +33,7 @@ import { createFloatingLeavesAndFlowers } from './leaves';
 import { createKoiSchool } from './koi';
 import { createLakeSheet, SheetHandle } from './sheet';
 import { createTvFinale, ScreenId, ScreenScreenInfo, TvFinaleHandle, TvHit } from './tvFinale';
+import { detectQualityProfile, getTierPreset, QualityProfile } from './perf';
 
 export interface ExperienceCallbacks {
   onReady?: () => void;
@@ -88,13 +89,17 @@ export function createExperience(
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+  let quality: QualityProfile = detectQualityProfile(viewportW);
+  let runtimeDownscaled = false;
+  let lastPointerType = 'mouse';
+
   const renderer = new WebGPURenderer({
     canvas,
-    antialias: true,
+    antialias: quality.antialias,
     alpha: false,
-    powerPreference: 'high-performance',
+    powerPreference: quality.tier === 'low' ? 'low-power' : 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.dprCap));
   renderer.setSize(viewportW, viewportH, false);
 
   const pondScene = new Scene();
@@ -116,11 +121,29 @@ export function createExperience(
   });
 
   function syncInsetTargetSize(w: number, h: number): void {
-    const maxDim = 1920;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5, maxDim / Math.max(w, h, 1));
+    const dpr = Math.min(
+      window.devicePixelRatio || 1,
+      quality.insetDprCap,
+      quality.insetMaxDim / Math.max(w, h, 1),
+    );
     insetTarget.setSize(Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr)));
   }
   syncInsetTargetSize(viewportW, viewportH);
+
+  function stepDownToLowQuality(): void {
+    if (runtimeDownscaled && quality.tier === 'low') return;
+    runtimeDownscaled = true;
+    const lowPreset = getTierPreset('low');
+    quality = {
+      ...quality,
+      ...lowPreset,
+      tier: 'low',
+    };
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.dprCap));
+    renderer.setSize(viewportW, viewportH, false);
+    syncInsetTargetSize(viewportW, viewportH);
+    tvFinale?.setRuntimePosterFps?.(lowPreset.posterFps);
+  }
 
   const waterPlane = new Plane(new Vector3(0, 0, 1), -WATER_Z);
   const raycaster = new Raycaster();
@@ -164,6 +187,17 @@ export function createExperience(
       await renderer.init();
       if (disposed) return;
 
+      // Detect software / fallback GPU adapters before allocating simulation textures & meshes
+      const backend = renderer.backend as any;
+      const glCtx = backend?.gl as WebGLRenderingContext | undefined;
+      if (glCtx) {
+        const dbgExt = glCtx.getExtension?.('WEBGL_debug_renderer_info');
+        const glRenderer = dbgExt ? String(glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : '';
+        if (/swiftshader|llvmpipe|software|microsoft basic render/i.test(glRenderer)) {
+          stepDownToLowQuality();
+        }
+      }
+
       // Load pond assets in parallel
       const [
         voronoiTex,
@@ -199,17 +233,31 @@ export function createExperience(
         fontMap,
       );
 
-      shore = createPondShore();
-      shore.scatterBeachProps(leafAtlas, flowerAtlas);
-      water = await createPondWater(voronoiTex, noiseTex, {
-        texture: shore.distanceTexture,
-        origin: shore.origin,
-        size: shore.size,
-        reach: shore.reach,
+      shore = createPondShore({
+        segsX: quality.shoreSegsX,
+        segsY: quality.shoreSegsY,
+        texCols: quality.shoreTexCols,
+        texRows: quality.shoreTexRows,
+        leafCount: quality.beachLeafCount,
       });
+      shore.scatterBeachProps(leafAtlas, flowerAtlas);
+      water = await createPondWater(
+        voronoiTex,
+        noiseTex,
+        {
+          texture: shore.distanceTexture,
+          origin: shore.origin,
+          size: shore.size,
+          reach: shore.reach,
+        },
+        quality.waterSimRes,
+      );
       if (disposed) return;
 
-      bed = createPondBed(water, BED_Z);
+      bed = createPondBed(water, BED_Z, {
+        texelsPerUnit: quality.bedTexelsPerUnit,
+        maxSize: quality.bedMaxSize,
+      });
       waterInk = createWaterInk(
         baseFont,
         fontMap,
@@ -217,13 +265,25 @@ export function createExperience(
         SCENE_COPY.lakeTitle.split('\n'),
         [4.5, 4.4],
         1.02,
+        {
+          density: quality.waterInkDensity,
+          maxSize: quality.waterInkMaxSize,
+        },
       );
       waterInk.moveTo(0, 0.25);
 
-      foliage = createFloatingLeavesAndFlowers(leafAtlas, flowerAtlas);
-      koi = createKoiSchool(koiGltf, water, foliage.field, BED_Z);
+      foliage = createFloatingLeavesAndFlowers(leafAtlas, flowerAtlas, {
+        leafCount: quality.pondLeafCount,
+        flowerCount: quality.pondFlowerCount,
+      });
+      koi = createKoiSchool(koiGltf, water, foliage.field, BED_Z, {
+        count: quality.koiCount,
+      });
 
-      sheet = createLakeSheet(paperTex, leafAtlas, water, { font: baseFont, map: fontMap });
+      sheet = createLakeSheet(paperTex, leafAtlas, water, { font: baseFont, map: fontMap }, {
+        segsX: quality.sheetSegsX,
+        segsY: quality.sheetSegsY,
+      });
       await sheet.ready;
       if (disposed) return;
 
@@ -237,7 +297,11 @@ export function createExperience(
       pondScene.add(sheet.root);
 
       // Create TV Stack finale fed with live Beach Note RenderTarget texture on main CRT
-      tvFinale = createTvFinale(insetTarget.texture);
+      tvFinale = createTvFinale(insetTarget.texture, {
+        posterWidth: quality.posterTexWidth,
+        posterHeight: quality.posterTexHeight,
+        posterFps: quality.posterFps,
+      });
       void tvFinale.ready;
 
       // Bake pond riverbed & warm up first frame
@@ -255,8 +319,8 @@ export function createExperience(
   function updatePondCamera(j: number, dt: number): void {
     const aspect = Math.max(viewportW / Math.max(viewportH, 1), 0.25);
     const isPortrait = aspect < 0.85;
-    const pondReach = isPortrait ? 1 + (0.85 - aspect) * 0.72 : 1;
-    const sheetReach = isPortrait ? Math.max(1, 0.72 / aspect) : 1;
+    const pondReach = isPortrait ? Math.min(1.65, 1 + (0.85 - aspect) * 0.72) : 1;
+    const sheetReach = isPortrait ? Math.min(1.85, Math.max(1, 0.72 / aspect)) : 1;
 
     // 1. Overhead Pond shot (j: 0 .. 0.62)
     _pondPos.set(0, -0.05, 19.6 * pondReach);
@@ -334,7 +398,7 @@ export function createExperience(
     _upCurXY.lerpVectors(_upPondXY, _upSheetXY, posT);
     if (_upCurXY.lengthSq() > 1e-6) _upCurXY.normalize();
 
-    if (pointerNdc && !reducedMotion && j < JOURNEY_STOPS.tvStart) {
+    if (pointerNdc && lastPointerType === 'mouse' && !quality.isCoarsePointer && !reducedMotion && j < JOURNEY_STOPS.tvStart) {
       const swayAtten = 1 - editEase;
       pondCamera.position.x += pointerNdc.x * 0.28 * swayAtten;
       pondCamera.position.y += pointerNdc.y * 0.18 * swayAtten;
@@ -355,6 +419,10 @@ export function createExperience(
   function startLoop(): void {
     let lastTs = performance.now();
     let elapsed = 0;
+    let slowFrames = 0;
+    let lastWaterRenderTs = -1;
+    let lastInsetRenderTs = -1;
+    let insetReadyOnce = false;
 
     const tick = (now: number) => {
       if (disposed) return;
@@ -362,6 +430,17 @@ export function createExperience(
 
       const rawDt = (now - lastTs) / 1000;
       lastTs = now;
+
+      // Dynamic FPS watchdog: automatically step down resolution/sim rates on constrained hardware
+      if (!runtimeDownscaled && rawDt > 0.04 && rawDt < 0.5) {
+        slowFrames += 1;
+        if (slowFrames >= 24) {
+          stepDownToLowQuality();
+        }
+      } else if (rawDt < 0.028) {
+        slowFrames = Math.max(0, slowFrames - 1);
+      }
+
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
       elapsed += dt;
 
@@ -378,16 +457,22 @@ export function createExperience(
       const inTvWorld = progressJ >= JOURNEY_STOPS.tvStart && Boolean(tvFinale);
 
       if (!inTvWorld) {
+        insetReadyOnce = false;
         updatePondCamera(progressJ, dt);
 
         if (water && waterInk && foliage && koi && sheet) {
-          // Run simulation steps
           water.advance(dt);
-          water.render(renderer);
+          if (lastWaterRenderTs < 0 || elapsed - lastWaterRenderTs >= 1 / quality.waterSimFps) {
+            water.render(renderer);
+            lastWaterRenderTs = elapsed;
+          }
           water.update(elapsed, dt);
 
-          waterInk.advance(dt, elapsed);
-          waterInk.render(renderer);
+          // Underwater pond ink stays north near (0,0); skip ping-pong advection once fully on south beach
+          if (progressJ < JOURNEY_STOPS.sheet.from - 0.12) {
+            waterInk.advance(dt, elapsed);
+            waterInk.render(renderer);
+          }
 
           foliage.update(elapsed, dt, reducedMotion);
           koi.update(dt, progressJ < JOURNEY_STOPS.sheet.from + 0.08, reducedMotion);
@@ -410,10 +495,18 @@ export function createExperience(
         callbacks.onSheetAnchor?.({ x: 0, y: 0, scale: 1, visible: false });
 
         // Render live Beach Note from exact matching pondCamera into insetTarget for seamless optical CRT continuity
-        updatePondCamera(Math.min(progressJ, TV_CONFIG.pullback.exitAt + 0.05), dt);
-        if (water && shore && sheet) {
-          if (progressJ < TV_CONFIG.deskFlyIn.until) {
-            water.advance(dt);
+        const settledOnDesk = progressJ >= TV_CONFIG.deskFlyIn.until + 0.05;
+        if (water && !settledOnDesk) {
+          water.advance(dt);
+        }
+        const insetInterval = settledOnDesk ? 1 / Math.min(quality.insetFps, 12) : 1 / quality.insetFps;
+        const shouldRenderInset = !insetReadyOnce || elapsed - lastInsetRenderTs >= insetInterval;
+
+        if (water && shore && sheet && shouldRenderInset) {
+          insetReadyOnce = true;
+          lastInsetRenderTs = elapsed;
+          updatePondCamera(Math.min(progressJ, TV_CONFIG.pullback.exitAt + 0.05), dt);
+          if (!settledOnDesk) {
             water.render(renderer);
           }
           water.update(elapsed, dt);
@@ -432,7 +525,7 @@ export function createExperience(
           progressJ,
           viewportW,
           viewportH,
-          pointerNdc,
+          lastPointerType === 'mouse' && !quality.isCoarsePointer ? pointerNdc : null,
           reducedMotion,
         );
         renderer.render(tvFinale.scene, tvFinale.camera);
@@ -465,6 +558,7 @@ export function createExperience(
   }
 
   function onPointerMove(e: PointerEvent): void {
+    lastPointerType = e.pointerType || 'mouse';
     const ndc = pointerToNdc(e.clientX, e.clientY);
     pointerNdc = ndc;
 
@@ -498,6 +592,16 @@ export function createExperience(
     }
   }
 
+  function onPointerUp(e: PointerEvent): void {
+    if (e.pointerType !== 'mouse') {
+      pointerNdc = null;
+      shore?.liftWind();
+      water?.liftFinger();
+      waterInk?.liftFinger();
+      foliage?.field.liftFinger();
+    }
+  }
+
   function onPointerLeave(): void {
     pointerNdc = null;
     shore?.liftWind();
@@ -510,6 +614,7 @@ export function createExperience(
   }
 
   function onPointerDown(e: PointerEvent): void {
+    lastPointerType = e.pointerType || 'mouse';
     const ndc = pointerToNdc(e.clientX, e.clientY);
     pointerNdc = ndc;
 
@@ -542,6 +647,8 @@ export function createExperience(
 
   // Note: Attach pointer events to window so overlays with pointer-events: none never block ripples/clicks
   window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('pointerup', onPointerUp, { passive: true });
+  window.addEventListener('pointercancel', onPointerUp, { passive: true });
   window.addEventListener('pointerleave', onPointerLeave, { passive: true });
   canvas.addEventListener('pointerdown', onPointerDown);
 
@@ -570,7 +677,14 @@ export function createExperience(
     resize(w: number, h: number) {
       viewportW = Math.max(w, 1);
       viewportH = Math.max(h, 1);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      if (!runtimeDownscaled) {
+        const refreshed = detectQualityProfile(viewportW);
+        quality = {
+          ...refreshed,
+          dprCap: Math.min(refreshed.dprCap, quality.tier === 'low' ? 1.0 : refreshed.dprCap),
+        };
+      }
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.dprCap));
       renderer.setSize(viewportW, viewportH, false);
       syncInsetTargetSize(viewportW, viewportH);
     },
@@ -578,6 +692,8 @@ export function createExperience(
       disposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('pointerdown', onPointerDown);
 

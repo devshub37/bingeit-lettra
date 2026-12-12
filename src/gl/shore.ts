@@ -117,10 +117,17 @@ export interface PondShore {
   dispose(): void;
 }
 
-export function createPondShore(): PondShore {
+export function createPondShore(opts?: {
+  segsX?: number;
+  segsY?: number;
+  texCols?: number;
+  texRows?: number;
+  leafCount?: number;
+}): PondShore {
   const { origin, size, reach } = SHORE_AREA;
-  const cols = 220;
-  const rows = 168;
+  const cols = opts?.texCols ?? 220;
+  const rows = opts?.texRows ?? 168;
+  const targetLeafCount = opts?.leafCount ?? 34;
 
   // Bake water-side distance from shoreline into Red channel for coastal foam & shallow refraction
   const data = new Uint8Array(cols * rows);
@@ -160,8 +167,8 @@ export function createPondShore(): PondShore {
   distanceTexture.wrapT = RepeatWrapping;
   distanceTexture.needsUpdate = true;
 
-    // High-density shore terrain mesh covering shallow cove -> wide warm dry sand beach horizon
-    const geo = new PlaneGeometry(size.x, size.y, 220, 160);
+  // Shore terrain mesh covering shallow cove -> wide warm dry sand beach horizon
+  const geo = new PlaneGeometry(size.x, size.y, opts?.segsX ?? 220, opts?.segsY ?? 160);
   geo.translate(origin.x + size.x / 2, origin.y + size.y / 2, 0);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -300,7 +307,7 @@ export function createPondShore(): PondShore {
 
     // Scatter natural fallen leaves along the sandy beach surrounding the note (never covering the text area)
     let placed = 0;
-    for (let i = 0; i < 200 && placed < 34; i++) {
+    for (let i = 0; i < 200 && placed < targetLeafCount; i++) {
       const wx = SHEET_PLACE.x - 5.8 + hash01(i * 3.1 + 11) * 11.6;
       const wy = SHEET_PLACE.y - 4.8 + hash01(i * 5.7 + 23) * 10.6;
       const elev = shoreElevation(wx, wy) - WATER_Z;
@@ -454,9 +461,15 @@ export function createPondShore(): PondShore {
       lf.mesh.renderOrder = lf.zLift > 0.05 ? 3.45 : 0.3;
 
       const shadowFade = Math.max(0, 1 - lf.zLift * 0.95);
-      lf.shadow.visible = shadowFade > 0.02;
+      const shX = lf.x - 0.08 - lf.zLift * 0.32;
+      const shY = lf.y - 0.1 - lf.zLift * 0.42;
+      const shLocal = toBeachLocal(shX, shY);
+      const overSheet =
+        Math.abs(shLocal.sx) < SHEET_PLACE.width * 0.60 &&
+        Math.abs(shLocal.sy) < SHEET_PLACE.height * 0.60;
+      lf.shadow.visible = shadowFade > 0.02 && !overSheet;
       lf.shadow.userData.shadowFade = shadowFade;
-      lf.shadow.position.set(lf.x - 0.08 - lf.zLift * 0.32, lf.y - 0.1 - lf.zLift * 0.42, baseZ + 0.008);
+      lf.shadow.position.set(shX, shY, baseZ + 0.008);
       lf.shadow.rotation.z = lf.turn;
       lf.shadow.scale.setScalar(lf.scale * Math.max(0.55, 1.04 - lf.zLift * 0.25));
     }

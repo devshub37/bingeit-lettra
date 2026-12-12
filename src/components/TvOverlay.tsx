@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScreenId, ScreenScreenInfo } from '../gl/tvFinale';
 
 interface TvOverlayProps {
@@ -15,11 +15,20 @@ export function TvOverlay({
   onHoverScreen,
 }: TvOverlayProps) {
   const [hoveredId, setHoveredId] = useState<ScreenId | null>(null);
+  const [tappedId, setTappedId] = useState<ScreenId | null>(null);
+  const tapTimerRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+    };
+  }, []);
 
   if (!visible) return null;
 
   const secondaryScreens = screenInfos.filter((s) => !s.isHero && s.visible);
-  const hoveredInfo = secondaryScreens.find((s) => s.id === hoveredId && s.poster);
+  const activeId = hoveredId ?? tappedId;
+  const activeInfo = secondaryScreens.find((s) => s.id === activeId && s.poster);
 
   return (
     <div className="tv-overlay">
@@ -31,8 +40,8 @@ export function TvOverlay({
           style={{
             left: `${info.left}px`,
             top: `${info.top}px`,
-            width: `${info.width}px`,
-            height: `${info.height}px`,
+            width: `${Math.max(info.width, 28)}px`,
+            height: `${Math.max(info.height, 28)}px`,
           }}
           aria-label={`Cycle movie poster on monitor (${info.poster?.title ?? 'Now Playing'})`}
           onMouseEnter={() => {
@@ -43,17 +52,22 @@ export function TvOverlay({
             setHoveredId((cur) => (cur === info.id ? null : cur));
             onHoverScreen(null);
           }}
-          onClick={() => onCyclePoster(info.id)}
+          onClick={() => {
+            onCyclePoster(info.id);
+            setTappedId(info.id);
+            if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
+            tapTimerRef.current = window.setTimeout(() => setTappedId(null), 2400);
+          }}
         />
       ))}
 
-      {hoveredInfo?.poster && (
+      {activeInfo?.poster && (
         <div className="tv-control-dock">
           <div className="tv-poster-pill">
-            <span className="tv-pill-badge">{hoveredInfo.poster.platform}</span>
-            <strong>{hoveredInfo.poster.title}</strong>
+            <span className="tv-pill-badge">{activeInfo.poster.platform}</span>
+            <strong>{activeInfo.poster.title}</strong>
             <span className="tv-pill-meta">
-              {hoveredInfo.poster.year} · {hoveredInfo.poster.rating} · Click CRT for next poster
+              {activeInfo.poster.year} · {activeInfo.poster.rating} · Tap CRT for next
             </span>
           </div>
         </div>

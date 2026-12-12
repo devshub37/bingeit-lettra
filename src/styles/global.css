@@ -39,15 +39,15 @@ html {
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font-display);
-  scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .sr-only {
@@ -102,26 +102,30 @@ body {
 }
 
 .story-chapter--pond {
-  min-height: 165vh;
+  min-height: 108vh;
+  min-height: 108svh;
 }
 
 .story-chapter--note {
-  min-height: 175vh;
+  min-height: 72vh;
+  min-height: 72svh;
 }
 
 .story-chapter--tv {
-  min-height: 290vh;
+  min-height: 295vh;
+  min-height: 295svh;
 }
 
 .chapter-hint-pill {
   position: fixed;
-  bottom: 24px;
+  bottom: max(22px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  max-width: calc(100vw - 28px);
   padding: 9px 16px;
   border-radius: 999px;
   background: rgba(5, 16, 12, 0.72);
@@ -460,6 +464,8 @@ body {
   border-radius: 6px;
   cursor: pointer;
   pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -471,7 +477,7 @@ body {
 .tv-control-dock {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: max(20px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 20;
   pointer-events: auto;
@@ -973,6 +979,9 @@ body {
 .modal-card {
   position: relative;
   width: min(490px, 100%);
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--radius-lg);
   background: #101012;
   border: 1px solid var(--border-strong);
@@ -1054,6 +1063,7 @@ body {
 .ref-copy-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 8px;
   border-radius: 10px;
@@ -1062,7 +1072,8 @@ body {
 }
 
 .ref-copy-row code {
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--cream);
@@ -1083,14 +1094,89 @@ body {
   }
 }
 
+@media (max-width: 640px) {
+  .bingeit-ending {
+    padding-top: 76px;
+  }
+  .pricing-section,
+  .referral-section {
+    padding: 36px 16px;
+  }
+  .section-head {
+    margin-bottom: 28px;
+  }
+  .section-head h2 {
+    font-size: clamp(1.75rem, 8vw, 2.4rem);
+  }
+  .lead {
+    font-size: 14.5px;
+  }
+  .tier-card {
+    padding: 20px 18px;
+    gap: 18px;
+  }
+  .tier-card-top {
+    flex-wrap: wrap;
+  }
+  .btn-light-invert,
+  .download-row-btn,
+  .btn-bronze {
+    min-height: 44px;
+  }
+  .dl-info {
+    min-width: 0;
+  }
+  .dl-info small {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .referral-card {
+    padding: 20px 18px;
+    gap: 20px;
+  }
+  .referral-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .referral-actions .btn-bronze {
+    width: 100%;
+  }
+  .site-footer {
+    padding: 36px 16px max(34px, env(safe-area-inset-bottom));
+  }
+  .footer-grid {
+    gap: 24px;
+    padding: 26px 0;
+  }
+  .footer-col a,
+  .footer-col button {
+    display: inline-block;
+    padding: 4px 0;
+  }
+  .footer-legal-links {
+    gap: 12px 16px;
+  }
+  .modal-backdrop {
+    padding: 14px;
+  }
+  .modal-card {
+    padding: 22px 18px;
+  }
+}
+
 @media (max-width: 560px) {
   .brand-live-pill,
   .sound-label {
     display: none;
   }
-  .tv-dock-bar {
+  .chapter-hint-pill {
+    font-size: 10px;
+    padding: 8px 13px;
+  }
+  .tv-dock-bar,
+  .tv-poster-pill {
     border-radius: 14px;
-    padding: 7px 10px;
+    padding: 8px 12px;
     gap: 6px;
   }
   .tv-cmd-chip {

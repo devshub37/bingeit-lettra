@@ -392,9 +392,10 @@ export async function createPondWater(
   voronoiTex: Texture,
   noiseTex: Texture,
   shore?: { texture: Texture; origin: { x: number; y: number }; size: { x: number; y: number }; reach: number },
+  simResolution = 512,
 ): Promise<PondWater> {
   const cfg = WATER_CONFIG;
-  const sim = createRippleSim(512, 8);
+  const sim = createRippleSim(simResolution, 8);
   const voronoi = prepTileTexture(voronoiTex.clone(), true);
   const noise = prepTileTexture(noiseTex.clone(), false);
   voronoi.needsUpdate = true;

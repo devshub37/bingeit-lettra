@@ -83,12 +83,13 @@ export function createKoiSchool(
   water: PondWater,
   floatField: FloatPhysics,
   bedZ: number,
+  opts?: { count?: number },
 ): KoiSchool {
   const cfg = KOI_CONFIG;
   const root = new Group();
   root.name = 'koi school';
 
-  const count = cfg.school.count;
+  const count = opts?.count ?? cfg.school.count;
   const worldToLakeU = uniform(new Matrix4());
   const lakeToWorldU = uniform(new Matrix4());
 

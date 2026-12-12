@@ -171,7 +171,11 @@ function cellVec(idx: number): Vector2 {
   return new Vector2(c % COLS, ROWS - 1 - Math.floor(c / COLS));
 }
 
-export function createFloatingLeavesAndFlowers(leafAtlas: Texture, flowerAtlas: Texture): FloatingFoliage {
+export function createFloatingLeavesAndFlowers(
+  leafAtlas: Texture,
+  flowerAtlas: Texture,
+  opts?: { leafCount?: number; flowerCount?: number },
+): FloatingFoliage {
   const root = new Group();
   root.name = 'pond floating leaves & flowers';
   const field = createFloatPhysics();
@@ -195,8 +199,8 @@ export function createFloatingLeavesAndFlowers(leafAtlas: Texture, flowerAtlas: 
     return out;
   };
 
-  const leafSpots = scatter(34, 204, 2.05);
-  const flowerSpots = scatter(11, 501, 1.9);
+  const leafSpots = scatter(opts?.leafCount ?? 34, 204, 2.05);
+  const flowerSpots = scatter(opts?.flowerCount ?? 11, 501, 1.9);
 
   const cellU = uniform(new Vector2(0, 0)).onObjectUpdate(({ object }: any) => object?.userData?.cell ?? new Vector2(0, 0));
 
